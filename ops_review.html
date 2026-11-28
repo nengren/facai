@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TikTok 经营复盘</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2064%2064%22%3E%20%3Cpath%20d%3D%22M10%2030%20L8%206%20L26%2018%20Z%22%20fill%3D%22%23f6a03c%22%20stroke%3D%22%235a3a1a%22%20stroke-width%3D%222.5%22%20stroke-linejoin%3D%22round%22/%3E%20%3Cpath%20d%3D%22M54%2030%20L56%206%20L38%2018%20Z%22%20fill%3D%22%23f6a03c%22%20stroke%3D%22%235a3a1a%22%20stroke-width%3D%222.5%22%20stroke-linejoin%3D%22round%22/%3E%20%3Cpath%20d%3D%22M13%2022%20L12%2011%20L21%2017%20Z%20M51%2022%20L52%2011%20L43%2017%20Z%22%20fill%3D%22%23ffb3c1%22/%3E%20%3Cellipse%20cx%3D%2232%22%20cy%3D%2237%22%20rx%3D%2225%22%20ry%3D%2222%22%20fill%3D%22%23f6a03c%22%20stroke%3D%22%235a3a1a%22%20stroke-width%3D%222.5%22/%3E%20%3Cpath%20d%3D%22M27%2016%20q5%206%2010%200%22%20fill%3D%22none%22%20stroke%3D%22%23d9802a%22%20stroke-width%3D%222.5%22%20stroke-linecap%3D%22round%22/%3E%20%3Cellipse%20cx%3D%2222%22%20cy%3D%2235%22%20rx%3D%225%22%20ry%3D%226%22%20fill%3D%22%232b1d10%22/%3E%3Cellipse%20cx%3D%2242%22%20cy%3D%2235%22%20rx%3D%225%22%20ry%3D%226%22%20fill%3D%22%232b1d10%22/%3E%20%3Ccircle%20cx%3D%2223.8%22%20cy%3D%2232.6%22%20r%3D%222%22%20fill%3D%22%23fff%22/%3E%3Ccircle%20cx%3D%2243.8%22%20cy%3D%2232.6%22%20r%3D%222%22%20fill%3D%22%23fff%22/%3E%20%3Cellipse%20cx%3D%2214%22%20cy%3D%2244%22%20rx%3D%224.5%22%20ry%3D%222.8%22%20fill%3D%22%23ff8fa3%22%20opacity%3D%22.7%22/%3E%3Cellipse%20cx%3D%2250%22%20cy%3D%2244%22%20rx%3D%224.5%22%20ry%3D%222.8%22%20fill%3D%22%23ff8fa3%22%20opacity%3D%22.7%22/%3E%20%3Cpath%20d%3D%22M30%2042%20h4%20l-2%202.6%20z%22%20fill%3D%22%23ff6f8a%22/%3E%20%3Cpath%20d%3D%22M27.5%2046%20q2.25%202.5%204.5%200%20q2.25%202.5%204.5%200%22%20fill%3D%22none%22%20stroke%3D%22%235a3a1a%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22/%3E%20%3Cpath%20d%3D%22M4%2039%20h9%20M5%2045%20l8-2%20M60%2039%20h-9%20M59%2045%20l-8-2%22%20stroke%3D%22%235a3a1a%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22/%3E%20%3C/svg%3E"><!-- 浏览器标签图标: 原创卡通猫 -->
 <!--
   TikTok 经营复盘工具 (版本号见下方 APP_VERSION, 更新记录见 CHANGELOG.md)
   - 数据来源: 马帮订单导出(7列) + TikTok Income 结算单 + SKU成本表; 中英文表头都认
@@ -57,6 +58,8 @@
   .wf td:first-child { width: 40%; } .wf tr.sum td { font-weight: 700; border-top: 2px solid #1d1d1f; } .wf tr.final td { font-size: 16px; background: #eef5ff; }
   .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #e9e9ee; }
   .toast { position: fixed; right: 20px; top: 70px; background: #1d1d1f; color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 99; }
+  button.cp { border: none; background: #eef3ff; color: #007aff; border-radius: 6px; padding: 2px 7px; margin-left: 6px; font-size: 12px; cursor: pointer; vertical-align: middle; }
+  button.cp:hover { background: #d9e6ff; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -255,7 +258,7 @@ function shortShop(s) { return s === ALL ? '全部TikTok店铺' : s; }
 // =====================================================================
 // 数据库 (IndexedDB) — 独立库名, 不碰旧工具的数据
 // =====================================================================
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const DB_NAME = 'TikTokOpsReview';
 // 数据结构定义 —— 规则: 只加不删、不改名。新版本只在这里追加表/索引, 并把 DB_VER 加 1。
 const DB_VER = 1;
@@ -781,7 +784,11 @@ function orderTable(list, cols) {
   return simpleTable(list.slice(0, 200).map(o => { const x = {}; cols.forEach(c => x[c] = val(o, c)); return x; }), cols.map(c => [c, COLDEF[c][0], COLDEF[c][1]])) + (list.length > 200 ? `<div class="hint">只显示前200单,复制按钮包含全部 ${list.length} 单</div>` : '');
 }
 function simpleTable(list, cols) {
-  return `<div class="tbl" style="max-height:340px;margin:8px 0"><table><tr>${cols.map(c => `<th class="${c[2] ? 'num' : ''}">${c[1]}</th>`).join('')}</tr>${list.map(o => `<tr>${cols.map(c => c[2] ? `<td class="num ${cls(o[c[0]])}">${peso(o[c[0]])}</td>` : `<td>${esc(o[c[0]])}</td>`).join('')}</tr>`).join('')}</table></div>`;
+  // 订单号列: 后面加一个复制按钮, 点一下只复制这一个订单号
+  const cell = (o, c) => c[2] ? `<td class="num ${cls(o[c[0]])}">${peso(o[c[0]])}</td>`
+    : c[0] === 'orderId' ? `<td style="white-space:nowrap">${esc(o.orderId)}<button class="cp" title="复制这个订单号" onclick="copyText(this.dataset.id, '订单号 ' + this.dataset.id)" data-id="${esc(o.orderId)}">📋 复制</button></td>`
+    : `<td>${esc(o[c[0]])}</td>`;
+  return `<div class="tbl" style="max-height:340px;margin:8px 0"><table><tr>${cols.map(c => `<th class="${c[2] ? 'num' : ''}">${c[1]}</th>`).join('')}</tr>${list.map(o => `<tr>${cols.map(c => cell(o, c)).join('')}</tr>`).join('')}</table></div>`;
 }
 
 // =====================================================================
