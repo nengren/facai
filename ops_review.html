@@ -1,0 +1,1063 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TikTok 经营复盘</title>
+<!--
+  TikTok 经营复盘工具 (版本号见下方 APP_VERSION, 更新记录见 CHANGELOG.md)
+  - 数据来源: 马帮订单导出(7列) + TikTok Income 结算单 + SKU成本表; 中英文表头都认
+  - 店铺以马帮"店铺名"为准; Income 的店铺靠订单号自动判断
+  - 口径: 一律按 TikTok 结算日期; 结算总金额 = 折后小计 + 折后退款小计 + 总费用 + 调整金额 (已用真实文件验证)
+  - 存储: 浏览器 IndexedDB; 明细层(约6个月) + 汇总层(周/月快照, 永久); 可备份/恢复
+-->
+<script src="xlsx.full.min.js"></script><!-- Excel读取组件(SheetJS 0.18.5),放在同一文件夹,离线可用 -->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f2f3f5; color: #1d1d1f; font-size: 14px; }
+  header { background: #fff; border-bottom: 1px solid #e5e5ea; padding: 14px 24px; display: flex; align-items: center; gap: 16px; position: sticky; top: 0; z-index: 20; }
+  header h1 { font-size: 20px; }
+  header .sub { color: #86868b; font-size: 13px; }
+  nav { display: flex; gap: 4px; padding: 10px 24px; background: #fff; border-bottom: 1px solid #e5e5ea; position: sticky; top: 53px; z-index: 19; flex-wrap: wrap; }
+  nav button { background: transparent; color: #1d1d1f; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  nav button.active { background: #007aff; color: #fff; }
+  main { max-width: 1400px; margin: 0 auto; padding: 20px 24px 60px; }
+  .page { display: none; } .page.active { display: block; }
+  .card { background: #fff; border-radius: 12px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .card h2 { font-size: 17px; margin-bottom: 6px; }
+  .card h3 { font-size: 15px; margin: 14px 0 8px; }
+  .hint { color: #86868b; font-size: 13px; line-height: 1.7; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+  button.btn { background: #007aff; color: #fff; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  button.btn:hover { background: #0062cc; }
+  button.btn.gray { background: #e9e9ee; color: #1d1d1f; } button.btn.gray:hover { background: #dcdce2; }
+  button.btn.red { background: #ff3b30; } button.btn.small { padding: 4px 10px; font-size: 12px; }
+  input, select { padding: 7px 10px; border: 1px solid #d1d1d6; border-radius: 8px; font-size: 14px; background: #fff; }
+  .drop { border: 2px dashed #b8c4d6; border-radius: 12px; padding: 30px; text-align: center; color: #555; background: #f8fafd; cursor: pointer; }
+  .drop.over { background: #e8f1ff; border-color: #007aff; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid #f0f0f3; text-align: left; vertical-align: top; }
+  th { background: #fafafc; font-weight: 600; position: sticky; top: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tbl { max-height: 520px; overflow: auto; border: 1px solid #ececf0; border-radius: 10px; }
+  .pos { color: #1a8f3c; } .neg { color: #d70015; } .muted { color: #86868b; }
+  .ok { color: #1a8f3c; font-weight: 600; } .bad { color: #d70015; font-weight: 600; } .warn { color: #c93400; font-weight: 600; }
+  .msg { padding: 10px 14px; border-radius: 8px; margin: 10px 0; line-height: 1.7; }
+  .msg.info { background: #eef5ff; } .msg.good { background: #e9f8ee; } .msg.err { background: #ffeceb; } .msg.warnbg { background: #fff4e5; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 12px 0; }
+  .kpi { background: #fafafc; border-radius: 10px; padding: 14px; }
+  .kpi .l { color: #86868b; font-size: 12px; } .kpi .v { font-size: 22px; font-weight: 700; margin-top: 4px; }
+  .kpi.big { background: #eef5ff; } .kpi.big .v { font-size: 26px; }
+  .leak { border: 1px solid #ececf0; border-radius: 10px; padding: 14px 16px; margin: 10px 0; }
+  .leak .t { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; font-size: 15px; }
+  .leak .imp { color: #d70015; white-space: nowrap; }
+  .leak .act { margin-top: 6px; color: #1d1d1f; } .leak .act b { color: #007aff; }
+  .leak details { margin-top: 8px; } .leak summary { cursor: pointer; color: #007aff; font-size: 13px; }
+  .rank { display: inline-block; width: 22px; height: 22px; border-radius: 11px; background: #ff3b30; color: #fff; text-align: center; line-height: 22px; font-size: 12px; margin-right: 8px; }
+  .wf td:first-child { width: 40%; } .wf tr.sum td { font-weight: 700; border-top: 2px solid #1d1d1f; } .wf tr.final td { font-size: 16px; background: #eef5ff; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #e9e9ee; }
+  .toast { position: fixed; right: 20px; top: 70px; background: #1d1d1f; color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 99; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>TikTok 经营复盘</h1>
+  <span class="sub">每周看漏洞清单 · 每月看总览 · 一律按结算日期</span>
+  <span class="sub" id="appVer" style="margin-left:auto"></span>
+</header>
+<nav id="nav">
+  <button data-p="import" class="active">① 导入数据</button>
+  <button data-p="week">② 周复盘 · 漏洞清单</button>
+  <button data-p="month">③ 月总览</button>
+  <button data-p="unmatched">④ 匹配不上的订单</button>
+  <button data-p="cost">⑤ SKU成本</button>
+  <button data-p="withdraw">⑥ 提款记录</button>
+  <button data-p="data">⑦ 数据管理</button>
+</nav>
+<main>
+
+<!-- ① 导入 -->
+<section class="page active" id="p-import">
+  <div class="card">
+    <h2>导入文件</h2>
+    <p class="hint">把 <b>马帮订单</b>、<b>TikTok Income 结算单</b>、<b>SKU成本表</b> 一起拖进来(可以一次拖多个)。工具自动认文件类型、中英文表头、店铺。<br>
+      马帮导出只勾 7 项: 订单编号、店铺名、订单状态、发货时间、退货单(状态)、库存SKU、数量。<br>
+      建议顺序: 先导马帮订单(Income 要靠它认店铺)。马帮按发货时间导出,时间范围最好比 Income 往前多覆盖 1 个月。</p>
+    <div class="drop" id="drop">📂 点这里选文件,或把文件拖到这里<input type="file" id="fileInput" multiple accept=".xlsx,.xls,.csv" style="display:none"></div>
+    <div id="importLog"></div>
+  </div>
+  <div class="card">
+    <h2>已导入的 Income 文件</h2>
+    <p class="hint">每份 Income 都会和 TikTok 报告页的"结算总金额"核对,对得上才说明数据读全了。</p>
+    <div class="tbl"><table id="incomeFileTable"><thead><tr><th>导入时间</th><th>文件</th><th>店铺(自动识别)</th><th>结算期间</th><th class="num">订单数</th><th class="num">匹配马帮</th><th class="num">没匹配</th><th>和报告页核对</th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<!-- ② 周复盘 -->
+<section class="page" id="p-week">
+  <div class="card">
+    <h2>周复盘 · 漏洞清单</h2>
+    <p class="hint">按结算日期,周一到周日为一周。漏洞按"影响金额"从大到小排,先解决排在前面的。每次查看会自动保存一份本周快照。</p>
+    <div class="row">
+      <label>店铺</label><select id="wShop"></select>
+      <label>周</label><select id="wWeek"></select>
+      <button class="btn" onclick="renderWeek()">生成</button>
+    </div>
+  </div>
+  <div id="weekOut"></div>
+</section>
+
+<!-- ③ 月总览 -->
+<section class="page" id="p-month">
+  <div class="card">
+    <h2>月总览</h2>
+    <p class="hint">钱从成交额一路扣到净利润,每一步都看得到。按结算日期统计,和 TikTok 结算/提款口径一致。</p>
+    <div class="row">
+      <label>店铺</label><select id="mShop"></select>
+      <label>月份</label><select id="mMonth"></select>
+      <button class="btn" onclick="renderMonth()">生成</button>
+      <button class="btn gray" onclick="rebuildMonthSnapshots()">重算近6个月快照</button>
+    </div>
+  </div>
+  <div id="monthOut"></div>
+</section>
+
+<!-- ④ 匹配不上 -->
+<section class="page" id="p-unmatched">
+  <div class="card">
+    <h2>匹配不上的订单</h2>
+    <p class="hint">两个方向: A. Income 里有、马帮里找不到(没成本,利润算不准); B. 马帮已发货、Income 里还没结算(钱还没到)。每类都可以一键复制订单号去后台查。</p>
+    <div class="row">
+      <label>店铺</label><select id="uShop"></select>
+      <label>结算期间</label><input type="date" id="uStart"> 至 <input type="date" id="uEnd">
+      <label>超过</label><input type="number" id="uDays" value="14" style="width:70px"> 天未结算算"超期"
+      <button class="btn" onclick="renderUnmatched()">查看</button>
+    </div>
+  </div>
+  <div id="unmatchedOut"></div>
+</section>
+
+<!-- ⑤ 成本 -->
+<section class="page" id="p-cost">
+  <div class="card">
+    <h2>SKU成本</h2>
+    <p class="hint">成本有历史: 每次修改都记一条,并写明从哪天开始生效。算利润时按订单<b>发货日期</b>取当时的成本,老订单不受新成本影响。<br>
+      新出现的 SKU,第一次录入的成本自动适用于所有历史订单。</p>
+    <div class="row">
+      <label>新导入/修改的成本从哪天开始生效</label><input type="date" id="costFrom">
+      <span class="hint">(导入成本表前先选好; 不选=今天)</span>
+    </div>
+    <div class="row">
+      <input id="cSku" placeholder="SKU" style="width:240px"><input id="cVal" type="number" step="0.01" placeholder="成本" style="width:120px">
+      <button class="btn" onclick="manualCost()">新增/修改</button>
+      <input id="cSearch" placeholder="搜索SKU" oninput="renderCost()" style="width:200px">
+      <button class="btn gray" onclick="exportCost()">导出当前成本表</button>
+    </div>
+    <div id="costMsg"></div>
+    <div class="tbl"><table id="costTable"><thead><tr><th>SKU</th><th class="num">当前成本</th><th>生效日期</th><th>修改历史</th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<!-- ⑥ 提款 -->
+<section class="page" id="p-withdraw">
+  <div class="card">
+    <h2>提款记录 (每周三)</h2>
+    <div class="row">
+      <input type="date" id="wdDate">
+      <select id="wdShop"></select>
+      <input id="wdAmt" type="number" step="0.01" placeholder="提款金额 ₱" style="width:140px">
+      <input id="wdRef" placeholder="提款凭证号" style="width:200px">
+      <input id="wdBank" placeholder="目标银行" list="bankList" style="width:160px"><datalist id="bankList"></datalist>
+      <button class="btn" onclick="addWithdraw()">保存</button>
+    </div>
+    <div id="wdMsg"></div>
+    <div class="row"><label>筛选店铺</label><select id="wdFilterShop" onchange="renderWithdraw()"></select>
+      <label>月份</label><select id="wdFilterMonth" onchange="renderWithdraw()"></select>
+      <button class="btn gray" onclick="exportWithdraw()">导出Excel</button></div>
+    <div class="tbl"><table id="wdTable"><thead><tr><th>日期</th><th>店铺</th><th class="num">提款金额</th><th>凭证号</th><th>目标银行</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="card">
+    <h2>每月: 结算 vs 提款</h2>
+    <p class="hint">结算 = 该月 Income 结算总额(含广告费、税等扣款)。两者差额大,说明有钱还在 TikTok 账户里没提,或漏记了提款。</p>
+    <div class="tbl"><table id="wdCompare"><thead><tr><th>月份</th><th>店铺</th><th class="num">Income结算</th><th class="num">提款合计</th><th class="num">差额</th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<!-- ⑦ 数据管理 -->
+<section class="page" id="p-data">
+  <div class="card">
+    <h2>备份与恢复</h2>
+    <p class="hint">数据只存在这台电脑的这个浏览器里。清缓存或换电脑会丢,<b>每次复盘完请备份一次</b>,放到 Google Drive。</p>
+    <div class="row">
+      <button class="btn" onclick="backupAll()">⬇️ 导出完整备份</button>
+      <label class="btn gray" style="display:inline-block">⬆️ 从备份恢复<input type="file" id="restoreFile" accept=".json" style="display:none"></label>
+      <select id="restoreMode"><option value="merge">合并(保留现有数据)</option><option value="replace">覆盖(先清空现有数据)</option></select>
+    </div>
+    <div id="backupMsg"></div>
+  </div>
+  <div class="card">
+    <h2>存储情况</h2>
+    <div id="storageInfo" class="hint"></div>
+    <div class="row">
+      <button class="btn gray" onclick="purgeOld()">清理6个月前的明细(会先存好月度快照)</button>
+    </div>
+    <div id="purgeMsg"></div>
+  </div>
+  <div class="card">
+    <h2>历史快照</h2>
+    <p class="hint">每次生成周复盘/月总览都会自动存一份汇总,明细清理后也还在。</p>
+    <div class="tbl"><table id="snapTable"><thead><tr><th>类型</th><th>期间</th><th>店铺</th><th class="num">订单</th><th class="num">结算到账</th><th class="num">净利润</th><th>前3大漏洞</th><th>保存时间</th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+</main>
+
+<script>
+// =====================================================================
+// 工具函数
+// =====================================================================
+const $ = id => document.getElementById(id);
+const ALL = '__ALL__';
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function peso(v, dec = 2) { if (v == null || isNaN(v)) return '-'; const s = v < 0 ? '-' : ''; return s + '₱' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }); }
+function cls(v) { return v < 0 ? 'neg' : (v > 0 ? 'pos' : ''); }
+function pct(a, b) { return b ? (a / b * 100).toFixed(1) + '%' : '-'; }
+function cleanStr(v) { const s = (v == null ? '' : String(v)).replace(/[\t\r\n]/g, '').trim(); return s === '/' ? '' : s; }
+function num(v) { if (typeof v === 'number') return v; const n = parseFloat(cleanStr(v).replace(/,/g, '')); return isNaN(n) ? 0 : n; }
+function normKey(h) { return cleanStr(h).toLowerCase().replace(/\s+/g, ''); }
+function today() { return dayKey(new Date()); }
+function dayKey(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function parseDay(v) {   // 任意日期格式 → 'YYYY-MM-DD'
+  if (v == null || v === '') return '';
+  if (typeof v === 'number') { const d = new Date(Math.round((v - 25569) * 86400000)); return isNaN(d) ? '' : d.toISOString().slice(0, 10); }
+  const s = cleanStr(v); const m = s.match(/(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/);
+  if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+  const m2 = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); // MM/DD/YYYY
+  if (m2) return m2[3] + '-' + m2[1].padStart(2, '0') + '-' + m2[2].padStart(2, '0');
+  return '';
+}
+function addDays(k, n) { const d = new Date(k + 'T00:00:00'); d.setDate(d.getDate() + n); return dayKey(d); }
+function daysBetween(a, b) { return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000); }
+function weekStart(k) { const d = new Date(k + 'T00:00:00'); const w = (d.getDay() + 6) % 7; d.setDate(d.getDate() - w); return dayKey(d); }
+function monthEnd(m) { const [y, mo] = m.split('-').map(Number); return dayKey(new Date(y, mo, 0)); }
+function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2200); }
+function copyText(text, label) {
+  const done = () => toast('✅ 已复制 ' + label);
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(() => fallback());
+  else fallback();
+  function fallback() { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done(); } catch (e) { alert('复制失败'); } t.remove(); }
+}
+const COPY_BUF = {};
+function copyBtn(ids, label, unit = '订单号') { const k = 'c' + Math.random().toString(36).slice(2); COPY_BUF[k] = ids.join('\n'); return `<button class="btn small" onclick="copyText(COPY_BUF['${k}'], '${ids.length}个${unit}')">📋 复制${label || ''}${ids.length}个${unit}</button>`; }
+function shortShop(s) { return s === ALL ? '全部TikTok店铺' : s; }
+
+// =====================================================================
+// 数据库 (IndexedDB) — 独立库名, 不碰旧工具的数据
+// =====================================================================
+const APP_VERSION = '1.1.0';
+const DB_NAME = 'TikTokOpsReview';
+// 数据结构定义 —— 规则: 只加不删、不改名。新版本只在这里追加表/索引, 并把 DB_VER 加 1。
+const DB_VER = 1;
+const SCHEMA = {
+  mabang: { keyPath: 'key', indexes: ['orderId', 'shipDate', 'shop'] },
+  income: { keyPath: 'uniqueKey', indexes: ['orderId', 'settled', 'shop'] },
+  incomeFiles: { keyPath: 'id', autoIncrement: true, indexes: [] },
+  costs: { keyPath: 'id', autoIncrement: true, indexes: ['sku'] },
+  withdrawals: { keyPath: 'id', autoIncrement: true, indexes: [] },
+  snapshots: { keyPath: 'key', indexes: [] },
+  meta: { keyPath: 'k', indexes: [] }
+};
+let db = null;
+function schemaMissing(d) {   // 现有数据库缺哪些表(索引在升级时一并补)
+  return Object.keys(SCHEMA).filter(n => !d.objectStoreNames.contains(n));
+}
+function applySchema(d, t) {   // 只新增, 绝不删除
+  Object.entries(SCHEMA).forEach(([name, def]) => {
+    const st = d.objectStoreNames.contains(name) ? t.objectStore(name) : d.createObjectStore(name, { keyPath: def.keyPath, autoIncrement: !!def.autoIncrement });
+    def.indexes.forEach(ix => { if (!st.indexNames.contains(ix)) st.createIndex(ix, ix); });
+  });
+}
+function openRaw(version) {
+  return new Promise((resolve, reject) => {
+    const rq = version ? indexedDB.open(DB_NAME, version) : indexedDB.open(DB_NAME);
+    rq.onupgradeneeded = e => applySchema(e.target.result, e.target.transaction);
+    rq.onblocked = () => reject(new Error('数据库被另一个打开的本工具页面占用,请关掉其他标签页后刷新'));
+    rq.onerror = () => reject(rq.error);
+    rq.onsuccess = () => resolve(rq.result);
+  });
+}
+// 打开方式: 先"不带版本号"打开现有数据库 → 这样退回旧版代码时, 遇到新版升级过的数据库也能正常打开。
+// 只有现有数据库版本比代码要求的低(或缺表)时才升级, 升级前自动下载一份完整备份。
+async function openDB() {
+  let d = await openRaw();
+  if (d.version < DB_VER || schemaMissing(d).length) {
+    const hasData = d.objectStoreNames.length > 0;
+    if (hasData) {
+      db = d;
+      try { await backupAll('升级前自动备份'); } catch (e) { console.error('升级前备份失败', e); }
+    }
+    const target = Math.max(d.version + 1, DB_VER);
+    d.close();
+    d = await openRaw(target);
+  }
+  db = d;
+  db.onversionchange = () => { db.close(); db = null; alert('工具有新版本在另一个页面打开并升级了数据,请刷新本页'); };
+  return db;
+}
+function tx(stores, mode = 'readonly') { return db.transaction(stores, mode); }
+function reqP(r) { return new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+function doneP(t) { return new Promise((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); }
+function getAll(store) { return reqP(tx([store]).objectStore(store).getAll()); }
+function getRange(store, index, lo, hi) { return reqP(tx([store]).objectStore(store).index(index).getAll(IDBKeyRange.bound(lo, hi))); }
+async function putMany(store, items) { const t = tx([store], 'readwrite'); const s = t.objectStore(store); items.forEach(x => s.put(x)); await doneP(t); }
+async function getMeta(k, def) { const r = await reqP(tx(['meta']).objectStore('meta').get(k)); return r ? r.v : def; }
+async function setMeta(k, v) { await putMany('meta', [{ k, v }]); }
+async function getByIndexKeys(store, index, keys) {   // 批量按索引取
+  const t = tx([store]); const ix = t.objectStore(store).index(index); const out = [];
+  await Promise.all([...new Set(keys)].map(k => reqP(ix.getAll(k)).then(r => out.push(...r))));
+  return out;
+}
+async function indexKeySet(store, index) {   // 某索引的全部不重复键
+  return new Promise((res, rej) => {
+    const set = new Set(); const r = tx([store]).objectStore(store).index(index).openKeyCursor(null, 'nextunique');
+    r.onsuccess = () => { const c = r.result; if (c) { set.add(c.key); c.continue(); } else res(set); };
+    r.onerror = () => rej(r.error);
+  });
+}
+
+// =====================================================================
+// 列名识别(中文 / 英文 / "中文/英文" 组合 都认)
+// =====================================================================
+function makeMatcher(headers) {
+  const list = Array.from(headers, h => { const raw = h == null ? '' : String(h); return { raw, full: normKey(raw), parts: raw.split('/').map(normKey) }; });
+  return cands => { const cs = cands.map(normKey); const hit = list.find(x => cs.includes(x.full) || x.parts.some(p => cs.includes(p))); return hit ? hit.raw : null; };
+}
+const MABANG_COLS = {
+  orderId: ['订单编号', 'order Id', 'orderId'], shop: ['店铺名', 'shop Name', 'shopName'], status: ['订单状态', 'order Status'],
+  shipTime: ['发货时间', 'ship Time'], ret: ['退货单', '退货单(状态)', 'return tracknumber'], sku: ['库存SKU', 'stockSku', 'stock Sku'], qty: ['数量', 'product Num', 'quantity']
+};
+const INCOME_COLS = {
+  orderId: ['Order/Adjustment ID', '订单ID/调整单ID', 'Order ID / Adjustment ID'], type: ['Transaction type', '交易类型'],
+  created: ['Order created time', '订单创建时间'], settled: ['Order settled time', '订单结算时间'], settlement: ['Total settlement amount', '结算总金额'],
+  subAfter: ['Subtotal after seller discounts', '享受商家折扣后小计'], refundAfter: ['Refund subtotal after seller discounts', '享受商家折扣后的退款小计'],
+  totalFees: ['Total Fees', '总费用'], adjust: ['Adjustment amount', '调整金额'],
+  affiliate: ['Affiliate Commission', '联盟佣金'], partner: ['Affiliate partner commission', '联盟服务商佣金'], shopAds: ['Affiliate Shop Ads commission', '联盟店铺广告佣金'],
+  partnerAds: ['Affiliate Partner shop ads commission', '联盟服务商店铺广告佣金'], deposit: ['Affiliate commission deposit', '联盟佣金保证金'], depositRefund: ['Affiliate commission refund', '联盟佣金退款'],
+  sellerShip: ['Seller shipping fee', '商家运费'], gmvMaxFee: ['GMV Max ad fee', 'GMV Max 广告费'],
+  estWeight: ['Estimated parcel weight', '预估包裹重量'], chargeWeight: ['Chargeable parcel weight', '包裹计费重量']
+};
+// 用 makeMatcher 的"整列名"精确匹配 Income (Income 列名本身含 "/" 如 Order/Adjustment ID, 不能拆)
+function matchIncome(headers) {
+  const list = Array.from(headers, h => ({ raw: h == null ? '' : String(h), n: normKey(h) }));
+  const out = {}; Object.keys(INCOME_COLS).forEach(k => { const cs = INCOME_COLS[k].map(normKey); const hit = list.find(x => cs.includes(x.n)); out[k] = hit ? hit.raw : null; });
+  return out;
+}
+const ORDER_TYPES = ['order', '订单'];
+const FEE_LABELS = { 'gmvpaymentfortiktokads': '广告费(GMV Max)', 'tiktok广告的gmv付款': '广告费(GMV Max)', 'withholdingtax': '预扣税', '预扣税': '预扣税' };
+function feeLabel(t) { return FEE_LABELS[normKey(t)] || cleanStr(t) || '其他'; }
+
+function sheetRows(ws) {   // 修正 TikTok 文件 !ref 只写到第2行的问题
+  let mr = 0, mc = 0;
+  Object.keys(ws).forEach(k => { if (k[0] === '!') return; const c = XLSX.utils.decode_cell(k); if (c.r > mr) mr = c.r; if (c.c > mc) mc = c.c; });
+  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: mr, c: mc } });
+  return XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+}
+
+// =====================================================================
+// 导入
+// =====================================================================
+function logImport(html, type = 'info') { const d = document.createElement('div'); d.className = 'msg ' + type; d.innerHTML = html; $('importLog').prepend(d); }
+function readFile(file) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = e => { try { res(XLSX.read(new Uint8Array(e.target.result), { type: 'array' })); } catch (err) { rej(err); } }; r.onerror = () => rej(r.error); r.readAsArrayBuffer(file); }); }
+
+async function handleFiles(files) {
+  const items = [];
+  for (const f of files) {
+    try { items.push({ f, wb: await readFile(f) }); } catch (e) { logImport(`❌ ${esc(f.name)}: 读不了这个文件 (${esc(e.message)})`, 'err'); }
+  }
+  const kind = it => { const t = detectType(it.wb); it.type = t.type; it.info = t; return it; };
+  items.forEach(kind);
+  // 顺序: 成本 → 马帮 → Income (Income 认店铺要靠马帮)
+  const order = { cost: 0, mabang: 1, income: 2 };
+  items.sort((a, b) => (order[a.type] ?? 9) - (order[b.type] ?? 9));
+  for (const it of items) {
+    try {
+      if (it.type === 'mabang') await importMabang(it);
+      else if (it.type === 'income') await importIncome(it);
+      else if (it.type === 'cost') await importCost(it);
+      else logImport(`❓ ${esc(it.f.name)}: 认不出是什么文件。需要: 马帮订单(含订单编号+店铺名) / TikTok Income(订单详情表) / 成本表(SKU+成本)`, 'err');
+    } catch (e) { console.error(e); logImport(`❌ ${esc(it.f.name)}: 处理失败 ${esc(e.message)}`, 'err'); }
+  }
+  await refreshSelectors();
+  renderIncomeFiles();
+}
+function detectType(wb) {
+  // Income: 有 订单详情/Order details 表, 或表头含 Order/Adjustment ID + 结算总金额
+  for (const sn of wb.SheetNames) {
+    const rows = sheetRows(wb.Sheets[sn]); const h = rows[0] || [];
+    const im = matchIncome(h);
+    if (im.orderId && im.settlement) return { type: 'income', sheet: sn, rows };
+  }
+  const rows = sheetRows(wb.Sheets[wb.SheetNames[0]]); const h = rows[0] || []; const mm = makeMatcher(h);
+  if (mm(MABANG_COLS.orderId) && mm(MABANG_COLS.shop) && mm(MABANG_COLS.sku)) return { type: 'mabang', rows };
+  const hn = h.map(normKey);
+  if (hn.includes('sku') && (hn.includes('成本') || hn.includes('cost'))) return { type: 'cost', rows };
+  return { type: 'unknown' };
+}
+
+// ---- 马帮订单 ----
+async function importMabang(it) {
+  const rows = it.info.rows; const mm = makeMatcher(rows[0]); const H = rows[0].map(x => String(x));
+  const ci = k => { const name = mm(MABANG_COLS[k]); return name == null ? -1 : H.indexOf(name); };
+  const c = { orderId: ci('orderId'), shop: ci('shop'), status: ci('status'), ship: ci('shipTime'), ret: ci('ret'), sku: ci('sku'), qty: ci('qty') };
+  const missing = Object.entries(c).filter(([k, v]) => v < 0).map(([k]) => ({ orderId: '订单编号', shop: '店铺名', status: '订单状态', ship: '发货时间', ret: '退货单', sku: '库存SKU', qty: '数量' }[k]));
+  if (c.orderId < 0 || c.shop < 0 || c.sku < 0) { logImport(`❌ ${esc(it.f.name)}: 马帮文件缺少 ${missing.join('、')} 列`, 'err'); return; }
+  const map = new Map(); let numericId = 0, noShip = 0; const shops = {}, statuses = {};
+  rows.slice(1).forEach(r => {
+    const rawId = r[c.orderId]; if (rawId === '' || rawId == null) return;
+    if (typeof rawId === 'number') numericId++;
+    const orderId = cleanStr(rawId), sku = cleanStr(r[c.sku]); if (!orderId || !sku) return;
+    const shop = cleanStr(r[c.shop]); const status = c.status >= 0 ? cleanStr(r[c.status]) : '';
+    const shipDate = c.ship >= 0 ? parseDay(r[c.ship]) : ''; if (!shipDate) noShip++;
+    let retNo = '', retStatus = '';
+    if (c.ret >= 0) { const rv = cleanStr(r[c.ret]); if (rv) { const m = rv.match(/^(.*?)\((.*)\)\s*$/); retNo = m ? m[1].trim() : rv; retStatus = m ? m[2].trim() : ''; } }
+    const qty = c.qty >= 0 ? (num(r[c.qty]) || 1) : 1;
+    const key = orderId + '|' + sku;
+    if (map.has(key)) map.get(key).qty += qty;
+    else map.set(key, { key, orderId, shop, status, shipDate, retNo, retStatus, sku, qty });
+    shops[shop] = (shops[shop] || 0) + 1; statuses[status || '(空)'] = (statuses[status || '(空)'] || 0) + 1;
+  });
+  const recs = [...map.values()];
+  await putMany('mabang', recs);
+  const shopList = await getMeta('shops', []); Object.keys(shops).forEach(s => { if (s && !shopList.includes(s)) shopList.push(s); }); await setMeta('shops', shopList);
+  const dates = recs.map(r => r.shipDate).filter(Boolean).sort();
+  logImport(`✅ <b>马帮订单</b> ${esc(it.f.name)}: ${recs.length} 行(${new Set(recs.map(r => r.orderId)).size} 个订单),发货日期 ${dates[0] || '-'} ~ ${dates[dates.length - 1] || '-'}<br>
+    店铺: ${Object.entries(shops).map(([s, n]) => esc(s) + ' ' + n).join(' · ')}<br>订单状态: ${Object.entries(statuses).map(([s, n]) => esc(s) + ' ' + n).join(' · ')}
+    ${missing.length ? '<br><span class="warn">⚠️ 没找到列: ' + missing.join('、') + '</span>' : ''}
+    ${numericId ? '<br><span class="bad">⚠️ 有 ' + numericId + ' 个订单编号是数字格式,长号码可能被Excel截断,请检查</span>' : ''}
+    ${noShip ? '<br><span class="warn">⚠️ ' + noShip + ' 行没有发货时间</span>' : ''}`, 'good');
+}
+
+// ---- TikTok Income ----
+function parseReport(wb) {   // 读"报告/Reports"页: 时间范围 + 结算总金额
+  const sn = wb.SheetNames.find(n => ['reports', '报告'].includes(normKey(n))); if (!sn) return null;
+  const rows = sheetRows(wb.Sheets[sn]); let total = null, period = '';
+  rows.forEach(r => {
+    const cells = r.map(x => cleanStr(x)).filter(x => x !== '');
+    const label = normKey(cells[0] || '');
+    if (total == null && (label === 'totalsettlementamount' || label === '结算总金额')) total = num(cells[cells.length - 1]);
+    if (!period && (label === 'timeperiod' || label === '时间范围')) period = cells[cells.length - 1];
+  });
+  return { total, period };
+}
+function incomeKey(r, occ) {
+  return [r.orderId, r.isOrder ? 'O' : r.feeLabel, r.created, r.settled, r.settlement.toFixed(2), r.subAfter.toFixed(2), r.refundAfter.toFixed(2), r.totalFees.toFixed(2), r.adjust.toFixed(2)].join('|') + '#' + occ;
+}
+async function importIncome(it) {
+  const rows = it.info.rows; const H = rows[0].map(x => (x == null ? '' : String(x))); const cm = matchIncome(H);
+  const idx = {}; Object.keys(cm).forEach(k => idx[k] = cm[k] == null ? -1 : H.indexOf(cm[k]));
+  const g = (r, k) => idx[k] >= 0 ? r[idx[k]] : '';
+  const occ = {}; const recs = [];
+  rows.slice(1).forEach(r => {
+    const orderId = cleanStr(g(r, 'orderId')); const settlement = num(g(r, 'settlement'));
+    if (!orderId && !settlement) return;
+    const typeRaw = cleanStr(g(r, 'type')); const isOrder = idx.type < 0 || ORDER_TYPES.includes(normKey(typeRaw));
+    const rec = {
+      orderId, isOrder, feeLabel: isOrder ? '' : feeLabel(typeRaw), created: parseDay(g(r, 'created')), settled: parseDay(g(r, 'settled')),
+      settlement, subAfter: num(g(r, 'subAfter')), refundAfter: num(g(r, 'refundAfter')), totalFees: num(g(r, 'totalFees')), adjust: num(g(r, 'adjust')),
+      affiliate: num(g(r, 'affiliate')), partner: num(g(r, 'partner')) + num(g(r, 'partnerAds')), shopAds: num(g(r, 'shopAds')),
+      deposit: num(g(r, 'deposit')) + num(g(r, 'depositRefund')), sellerShip: num(g(r, 'sellerShip')), gmvMaxFee: num(g(r, 'gmvMaxFee')),
+      estWeight: num(g(r, 'estWeight')), chargeWeight: num(g(r, 'chargeWeight'))
+    };
+    const base = incomeKey(rec, 0).slice(0, -2); occ[base] = (occ[base] || 0) + 1; rec.uniqueKey = incomeKey(rec, occ[base]);
+    recs.push(rec);
+  });
+  if (!recs.length) { logImport(`❌ ${esc(it.f.name)}: Income 里没有数据`, 'err'); return; }
+
+  // 自动认店铺: 订单号到马帮里投票
+  const orderIds = [...new Set(recs.filter(r => r.isOrder && r.orderId).map(r => r.orderId))];
+  const mb = await getByIndexKeys('mabang', 'orderId', orderIds);
+  const shopOf = {}; mb.forEach(m => shopOf[m.orderId] = m.shop);
+  const vote = {}; orderIds.forEach(id => { if (shopOf[id]) vote[shopOf[id]] = (vote[shopOf[id]] || 0) + 1; });
+  const ranked = Object.entries(vote).sort((a, b) => b[1] - a[1]);
+  let shop = ranked.length ? ranked[0][0] : null;
+  if (!shop) {
+    const shops = await getMeta('shops', []);
+    shop = await askShop(it.f.name, shops);
+    if (!shop) { logImport(`⏸️ ${esc(it.f.name)}: 一个订单都没匹配上马帮,也没选店铺,已跳过。请先导入覆盖这段时间的马帮订单。`, 'warnbg'); return; }
+  }
+  recs.forEach(r => r.shop = shop);
+
+  // 和报告页核对
+  const rep = parseReport(it.wb);
+  const detailTotal = recs.reduce((s, r) => s + r.settlement, 0);
+  const check = rep && rep.total != null ? (Math.abs(rep.total - detailTotal) < 0.01 ? 'ok' : 'bad') : 'none';
+  const settledDates = recs.map(r => r.settled).filter(Boolean).sort();
+
+  // 匹配统计(同一个文件内)
+  const matched = orderIds.filter(id => shopOf[id]).length;
+  const otherShop = ranked.slice(1).reduce((s, x) => s + x[1], 0);
+
+  await putMany('income', recs);
+  const fileRec = {
+    settledMin: settledDates[0] || '', settledMax: settledDates[settledDates.length - 1] || '',
+    fileName: it.f.name, shop, importedAt: new Date().toISOString(), period: rep && rep.period || ((settledDates[0] || '') + '-' + (settledDates[settledDates.length - 1] || '')),
+    orders: orderIds.length, matched, unmatched: orderIds.length - matched, reportTotal: rep ? rep.total : null, detailTotal, check
+  };
+  const same = (await getAll('incomeFiles')).find(f => f.shop === shop && f.settledMin === fileRec.settledMin && f.settledMax === fileRec.settledMax && Math.abs(f.detailTotal - detailTotal) < 0.01);
+  if (same) fileRec.id = same.id;   // 同一份数据重复导入(包括中英文各导一次): 覆盖记录, 不重复
+  await putMany('incomeFiles', [fileRec]);
+  incomeIdCache = null;
+  logImport(`✅ <b>TikTok Income</b> ${esc(it.f.name)} → 店铺 <b>${esc(shop)}</b>${ranked.length ? '(按订单号自动识别)' : '(手动选择)'}<br>
+    共 ${recs.length} 行,订单 ${orderIds.length} 个: <span class="ok">匹配马帮 ${matched}</span> · <span class="${orderIds.length - matched ? 'warn' : ''}">没匹配 ${orderIds.length - matched}</span>
+    ${otherShop ? ' · <span class="bad">其中 ' + otherShop + ' 单在马帮里属于别的店铺,请检查</span>' : ''}<br>
+    结算期间 ${settledDates[0] || '-'} ~ ${settledDates[settledDates.length - 1] || '-'} · 明细合计 ${peso(detailTotal)}
+    ${check === 'ok' ? ' · <span class="ok">✔ 和报告页一致</span>' : check === 'bad' ? ' · <span class="bad">✘ 报告页是 ' + peso(rep.total) + ',对不上!</span>' : ' · <span class="muted">(没有报告页,无法核对)</span>'}<br>
+    <span class="hint">没匹配的订单在"④ 匹配不上的订单"里查看和复制。</span>`, check === 'bad' ? 'err' : 'good');
+}
+function askShop(fileName, shops) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'msg warnbg';
+    d.innerHTML = `⚠️ ${esc(fileName)} 里的订单一个都没在马帮数据里找到,没法自动认店铺。请选择它属于哪个店铺:
+      <select>${shops.map(s => `<option>${esc(s)}</option>`).join('')}</select> <button class="btn small">确定</button> <button class="btn small gray">跳过</button>`;
+    $('importLog').prepend(d);
+    const [okb, skip] = d.querySelectorAll('button');
+    okb.onclick = () => { const v = d.querySelector('select').value; d.remove(); res(v || null); };
+    skip.onclick = () => { d.remove(); res(null); };
+  });
+}
+
+// ---- 成本表 ----
+let costIndex = {};   // sku → [{cost, from}] 按 from 升序
+async function loadCosts() {
+  const all = await getAll('costs'); costIndex = {};
+  all.forEach(c => (costIndex[c.sku] = costIndex[c.sku] || []).push(c));
+  Object.values(costIndex).forEach(a => a.sort((x, y) => x.from.localeCompare(y.from) || x.id - y.id));
+}
+function costAt(sku, day) {
+  const a = costIndex[sku]; if (!a || !a.length) return null;
+  let v = a[0].cost; for (const c of a) { if (c.from <= (day || '9999')) v = c.cost; else break; }
+  return v;
+}
+function currentCost(sku) { const a = costIndex[sku]; return a && a.length ? a[a.length - 1] : null; }
+async function applyCostChanges(pairs, source) {
+  await loadCosts();
+  const from = $('costFrom').value || today();
+  const add = []; let added = 0, changed = 0, same = 0;
+  pairs.forEach(([sku, cost]) => {
+    const cur = currentCost(sku);
+    if (!cur) { add.push({ sku, cost, from: '1900-01-01', setAt: new Date().toISOString(), source }); added++; }
+    else if (Math.abs(cur.cost - cost) > 1e-6) { add.push({ sku, cost, from, setAt: new Date().toISOString(), source }); changed++; }
+    else same++;
+  });
+  if (add.length) await putMany('costs', add);
+  await loadCosts();
+  return { added, changed, same, from };
+}
+async function importCost(it) {
+  const rows = it.info.rows; const pairs = []; const bad = [];
+  // 支持一行里多组 [SKU, 成本] 并排
+  const seen = {}; const conflict = [];
+  rows.slice(1).forEach(r => {
+    for (let i = 0; i + 1 < r.length; i += 2) {
+      const sku = cleanStr(r[i]); if (!sku) continue;
+      const cost = num(r[i + 1]);
+      if (!(cost > 0)) { if (!bad.includes(sku)) bad.push(sku); continue; }
+      if (sku in seen && Math.abs(seen[sku] - cost) > 1e-6 && !conflict.includes(sku)) conflict.push(sku);
+      seen[sku] = cost;   // 同一SKU出现多次: 以最后一次为准
+    }
+  });
+  Object.entries(seen).forEach(p => pairs.push(p));
+  const res = await applyCostChanges(pairs, it.f.name);
+  logImport(`✅ <b>SKU成本表</b> ${esc(it.f.name)}: 新SKU ${res.added} 个(适用所有历史订单) · 成本有变动 ${res.changed} 个(从 ${res.from} 起生效) · 没变 ${res.same} 个
+    ${conflict.length ? `<br><span class="bad">⚠️ ${conflict.length} 个SKU在表里出现多次且成本不同,已取最后一个: ${conflict.slice(0, 10).map(esc).join(' · ')}</span>` : ''}
+    ${bad.length ? `<br><span class="warn">⚠️ ${bad.length} 个SKU成本是空的或为0,没导入:</span> ${copyBtn(bad, '', 'SKU')}<div class="hint">${bad.slice(0, 30).map(esc).join(' · ')}${bad.length > 30 ? ' …' : ''}</div>` : ''}`, 'good');
+  renderCost();
+}
+async function manualCost() {
+  const sku = $('cSku').value.trim(), v = num($('cVal').value);
+  if (!sku || !(v > 0)) { $('costMsg').innerHTML = '<div class="msg err">SKU 和成本(大于0)都要填</div>'; return; }
+  const r = await applyCostChanges([[sku, v]], '手动');
+  $('costMsg').innerHTML = `<div class="msg good">✅ ${esc(sku)}: ${r.added ? '新增,适用所有历史订单' : r.changed ? '已修改,从 ' + r.from + ' 起生效' : '成本没变化'}</div>`;
+  $('cSku').value = ''; $('cVal').value = ''; renderCost();
+}
+function renderCost() {
+  const q = ($('cSearch').value || '').toLowerCase();
+  const skus = Object.keys(costIndex).filter(s => !q || s.toLowerCase().includes(q)).sort();
+  $('costTable').querySelector('tbody').innerHTML = skus.slice(0, 1000).map(s => {
+    const a = costIndex[s]; const cur = a[a.length - 1];
+    const hist = a.length > 1 ? a.map(c => `${c.from === '1900-01-01' ? '起始' : c.from}: ₱${c.cost}`).join(' → ') : '';
+    return `<tr><td>${esc(s)}</td><td class="num">₱${cur.cost}</td><td>${cur.from === '1900-01-01' ? '所有历史' : cur.from}</td><td class="hint">${esc(hist)}</td></tr>`;
+  }).join('') || '<tr><td colspan="4" class="muted">还没有成本数据,把成本表拖到"① 导入数据"</td></tr>';
+}
+function exportCost() {
+  const data = Object.keys(costIndex).sort().map(s => ({ SKU: s, 成本: currentCost(s).cost }));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'SKU成本'); XLSX.writeFile(wb, 'SKU成本_' + today() + '.xlsx');
+}
+
+// =====================================================================
+// 核心计算: 某店铺(或全部) 某结算期间
+// =====================================================================
+let incomeIdCache = null;
+async function allIncomeOrderIds() { if (!incomeIdCache) incomeIdCache = await indexKeySet('income', 'orderId'); return incomeIdCache; }
+async function tiktokShops() {   // 有 Income 数据的店铺
+  const files = await getAll('incomeFiles'); return [...new Set(files.map(f => f.shop))].sort();
+}
+
+async function computePeriod(shop, start, end, opts = {}) {
+  const overdueDays = opts.overdueDays || 14;
+  let inc = await getRange('income', 'settled', start, end);
+  if (shop !== ALL) inc = inc.filter(r => r.shop === shop);
+  const orderRows = inc.filter(r => r.isOrder), feeRows = inc.filter(r => !r.isOrder);
+
+  // --- 1. 资金瀑布(全部按 Income 原始数字,和结算总金额完全对得上) ---
+  const S = k => orderRows.reduce((s, r) => s + r[k], 0);
+  const wf = {
+    subAfter: S('subAfter'), refund: S('refundAfter'), affiliate: S('affiliate'), shopAds: S('shopAds'), partner: S('partner'),
+    deposit: S('deposit'), sellerShip: S('sellerShip'), gmvMaxFee: S('gmvMaxFee'), adjust: S('adjust'), totalFees: S('totalFees'), orderSettle: S('settlement')
+  };
+  wf.platform = wf.totalFees - wf.affiliate - wf.shopAds - wf.partner - wf.deposit - wf.sellerShip - wf.gmvMaxFee;
+  wf.shopFees = {}; feeRows.forEach(r => wf.shopFees[r.feeLabel] = (wf.shopFees[r.feeLabel] || 0) + r.settlement);
+  wf.shopFeeTotal = feeRows.reduce((s, r) => s + r.settlement, 0);
+  wf.cash = wf.orderSettle + wf.shopFeeTotal;
+
+  // --- 2. 按订单汇总 ---
+  const orders = new Map();
+  orderRows.forEach(r => {
+    let o = orders.get(r.orderId);
+    if (!o) { o = { orderId: r.orderId, shop: r.shop, created: r.created, settled: r.settled, settle: 0, sub: 0, refund: 0, comm: 0, affiliate: 0, shopAds: 0, sellerShip: 0, saleRow: false, estW: 0, chW: 0 }; orders.set(r.orderId, o); }
+    o.settle += r.settlement; o.sub += r.subAfter; o.refund += r.refundAfter; o.sellerShip += r.sellerShip;
+    o.affiliate += r.affiliate; o.shopAds += r.shopAds; o.comm += r.affiliate + r.shopAds + r.partner;
+    if (r.subAfter > 0) o.saleRow = true;   // 本期有"成交"那一行 → 成本记在本期
+    if (r.settled > o.settled) o.settled = r.settled; if (r.created && (!o.created || r.created < o.created)) o.created = r.created;
+    o.estW = Math.max(o.estW, r.estWeight); o.chW = Math.max(o.chW, r.chargeWeight);
+  });
+  const ids = [...orders.keys()];
+  const mb = await getByIndexKeys('mabang', 'orderId', ids);
+  const mbBy = {}; mb.forEach(m => (mbBy[m.orderId] = mbBy[m.orderId] || []).push(m));
+
+  // 马帮覆盖范围(这个店): 用于判断"没匹配"是不是因为马帮数据不够早
+  const shopsInScope = shop === ALL ? await tiktokShops() : [shop];
+  const mbCover = {}, mbByShop = {};
+  for (const s of shopsInScope) { const arr = await reqP(tx(['mabang']).objectStore('mabang').index('shop').getAll(s)); mbByShop[s] = arr; let mn = null; arr.forEach(x => { if (x.shipDate && (!mn || x.shipDate < mn)) mn = x.shipDate; }); mbCover[s] = mn; }
+
+  const missingCost = {}; const unmatched = { cancelled: [], outOfRange: [], notFound: [] };
+  let saleOrders = 0, saleSub = 0;
+  orders.forEach(o => {
+    const lines = mbBy[o.orderId];
+    o.matched = !!lines; o.lines = lines || []; o.cost = 0; o.costCounted = false;
+    const fullRefund = o.sub > 0 && -o.refund >= o.sub * 0.9;
+    if (!lines) {
+      if (o.saleRow) {
+        if (Math.abs(o.settle) < 0.005 && fullRefund) unmatched.cancelled.push(o);
+        else if (mbCover[o.shop] && o.created && o.created < mbCover[o.shop]) unmatched.outOfRange.push(o);
+        else unmatched.notFound.push(o);
+      }
+    } else {
+      o.ret = lines.find(l => l.retNo) || null;
+      o.qty = lines.reduce((s, l) => s + l.qty, 0);
+      o.shipDate = lines[0].shipDate;
+      if (o.saleRow) {
+        o.costCounted = true;
+        const goodsBack = fullRefund && o.ret && /处理完毕|完成|completed|done/i.test(o.ret.retStatus);
+        lines.forEach(l => {
+          const c = costAt(l.sku, l.shipDate);
+          if (c == null) { missingCost[l.sku] = (missingCost[l.sku] || 0) + l.qty; }
+          l._cost = (c || 0) * l.qty;
+        });
+        o.goodsCost = lines.reduce((s, l) => s + l._cost, 0);
+        o.cost = goodsBack ? 0 : o.goodsCost;
+        o.goodsBack = goodsBack;
+        o.refundType = !fullRefund ? (o.refund < 0 ? 'partial' : '') : (goodsBack ? 'returned' : (o.ret ? 'returnPending' : 'refundOnly'));
+      }
+    }
+    if (o.saleRow) { saleOrders++; saleSub += Math.max(o.sub, 0); }
+  });
+
+  // --- 3. 店铺级费用分摊到订单: 广告按单均摊, 其他按成交额比例 ---
+  const adTotal = Object.entries(wf.shopFees).filter(([k]) => k.startsWith('广告')).reduce((s, [, v]) => s + v, 0);
+  const otherFee = wf.shopFeeTotal - adTotal;
+  const adPerOrder = saleOrders ? adTotal / saleOrders : 0;
+  orders.forEach(o => {
+    o.alloc = o.saleRow ? adPerOrder + (saleSub ? otherFee * Math.max(o.sub, 0) / saleSub : 0) : 0;
+    o.net = o.settle + o.alloc - o.cost;
+  });
+  const costTotal = [...orders.values()].reduce((s, o) => s + o.cost, 0);
+  const unmatchedSettle = [...unmatched.outOfRange, ...unmatched.notFound].reduce((s, o) => s + o.settle, 0);
+  // 估算: 没匹配上的订单按已匹配订单的"成本/净成交"比例估成本(只用于提示, 不进正式净利润)
+  let mSub = 0, mCost = 0; orders.forEach(o => { if (o.costCounted && !o.goodsBack) { mSub += Math.max(o.sub + o.refund, 0); mCost += o.cost; } });
+  const costRate = mSub ? mCost / mSub : 0;
+  const estUnmatchedCost = [...unmatched.outOfRange, ...unmatched.notFound].reduce((s, o) => s + Math.max(o.sub + o.refund, 0), 0) * costRate;
+
+  // --- 4. SKU 维度(订单净利按成本占比分到SKU) ---
+  const skus = {};
+  orders.forEach(o => {
+    if (!o.costCounted) return;
+    const gc = o.goodsCost || 0;
+    o.lines.forEach(l => {
+      const share = gc > 0 ? l._cost / gc : 1 / o.lines.length;
+      const s = skus[l.sku] = skus[l.sku] || { sku: l.sku, orders: 0, qty: 0, sub: 0, cost: 0, net: 0, lossOrders: 0, refundOrders: 0 };
+      s.orders++; s.qty += l.qty; s.sub += o.sub * share; s.cost += (o.goodsBack ? 0 : l._cost); s.net += o.net * share;
+      if (o.net < 0) s.lossOrders++; if (o.refundType) s.refundOrders++;
+    });
+  });
+
+  // --- 5. 马帮已发货但没结算(B方向) ---
+  const incIds = await allIncomeOrderIds();
+  const files = await getAll('incomeFiles');
+  const dataDate = {}; const incCover = {};
+  files.forEach(f => { if (!shopsInScope.includes(f.shop)) return;
+    if (f.settledMax && (!dataDate[f.shop] || f.settledMax > dataDate[f.shop])) dataDate[f.shop] = f.settledMax;
+    if (f.settledMin && (!incCover[f.shop] || f.settledMin < incCover[f.shop])) incCover[f.shop] = f.settledMin; });
+  const pending = [], overdue = [];
+  for (const s of shopsInScope) {
+    if (!dataDate[s]) continue;
+    const arr = mbByShop[s];
+    const byO = {}; arr.forEach(m => { if (!/取消|作废|cancel/i.test(m.status)) (byO[m.orderId] = byO[m.orderId] || []).push(m); });
+    Object.entries(byO).forEach(([id, lines]) => {
+      if (incIds.has(id)) return;
+      const sd = lines[0].shipDate; if (!sd || sd < incCover[s]) return;   // 早于 Income 覆盖范围的不判
+      const age = daysBetween(sd, dataDate[s]);
+      const cost = lines.reduce((t, l) => t + (costAt(l.sku, sd) || 0) * l.qty, 0);
+      const item = { orderId: id, shop: s, shipDate: sd, age, cost, skus: lines.map(l => l.sku + '×' + l.qty).join(', ') };
+      (age > overdueDays ? overdue : pending).push(item);
+    });
+  }
+
+  return { shop, start, end, wf, mbCover, costRate, estUnmatchedCost, orders: [...orders.values()], saleOrders, adPerOrder, costTotal, net: wf.cash - costTotal, unmatched, unmatchedSettle, missingCost, skus: Object.values(skus), pending, overdue, overdueDays, dataDate };
+}
+
+// =====================================================================
+// 漏洞清单(按影响金额排序)
+// =====================================================================
+const BUCKETS = [[0, 100, '₱100以下'], [100, 200, '₱100-200'], [200, 400, '₱200-400'], [400, 800, '₱400-800'], [800, 1e12, '₱800以上']];
+function buildLeaks(R) {
+  const L = []; const sold = R.orders.filter(o => o.costCounted);
+  // 1 亏损订单(分摊广告后)
+  const notRet = o => !o.refundType || o.refundType === 'partial';   // 全额退款的单另算
+  const loss = sold.filter(o => o.net < 0 && notRet(o));
+  if (loss.length) {
+    const byB = BUCKETS.map(([lo, hi, n]) => { const a = sold.filter(o => notRet(o) && o.sub >= lo && o.sub < hi); const l = a.filter(o => o.net < 0); return { n, all: a.length, loss: l.length, net: a.reduce((s, o) => s + o.net, 0), lossAmt: l.reduce((s, o) => s + o.net, 0) }; });
+    const worst = byB.filter(b => b.loss).sort((a, b) => a.lossAmt - b.lossAmt)[0];
+    L.push({ key: 'lossOrders', title: `亏钱的订单 ${loss.length} 单(已分摊广告费 ${peso(-R.adPerOrder)}/单)`, impact: -loss.reduce((s, o) => s + o.net, 0),
+      action: worst ? `亏得最多的是 <b>${worst.n}</b> 的小单(${worst.loss}/${worst.all} 单亏钱)。可考虑: 设最低起购量、做"满X件优惠"拉客单,或给小单调价。` : '',
+      detail: `<table><tr><th>订单金额</th><th class="num">订单数</th><th class="num">其中亏钱</th><th class="num">这档净利合计</th><th class="num">亏钱单合计</th></tr>${byB.map(b => `<tr><td>${b.n}</td><td class="num">${b.all}</td><td class="num">${b.loss}</td><td class="num ${cls(b.net)}">${peso(b.net)}</td><td class="num neg">${peso(b.lossAmt)}</td></tr>`).join('')}</table><div class="row">${copyBtn(loss.map(o => o.orderId), '亏钱单')}</div>` });
+  }
+  // 2 退款但货没退回
+  const ro = sold.filter(o => o.refundType === 'refundOnly');
+  if (ro.length) L.push({ key: 'refundOnly', title: `退款了但货没退回 ${ro.length} 单`, impact: ro.reduce((s, o) => s + o.cost, 0),
+    action: '钱退了、货也没回来,成本全亏。查是否被判"仅退款"、丢件,能申诉的去申诉。',
+    detail: orderTable(ro, ['orderId', 'shipDate', 'sub', 'refund', 'cost']) + copyBtn(ro.map(o => o.orderId)) });
+  // 3 退货还没处理完
+  const rp = sold.filter(o => o.refundType === 'returnPending');
+  if (rp.length) L.push({ key: 'returnPending', title: `退货还没入库 ${rp.length} 单`, impact: rp.reduce((s, o) => s + o.cost, 0),
+    action: '马帮显示有退货单但还没"处理完毕"。催仓库收货入库,货回来了成本才算回收。',
+    detail: orderTable(rp, ['orderId', 'shipDate', 'sub', 'refund', 'cost', 'ret']) + copyBtn(rp.map(o => o.orderId)) });
+  // 4 超期未结算
+  if (R.overdue.length) L.push({ key: 'overdue', title: `发货超过 ${R.overdueDays} 天还没结算 ${R.overdue.length} 单`, impact: R.overdue.reduce((s, o) => s + o.cost, 0),
+    action: '可能丢件、拒收或卡在途中,钱一直没到。去 TikTok 后台逐单查物流和订单状态。(影响金额按货品成本估)',
+    detail: simpleTable(R.overdue.slice().sort((a, b) => b.age - a.age), [['orderId', '订单号'], ['shop', '店铺'], ['shipDate', '发货日'], ['age', '已过天数'], ['skus', 'SKU'], ['cost', '货品成本', 1]]) + copyBtn(R.overdue.map(o => o.orderId)) });
+  // 5 亏钱的SKU
+  const ls = R.skus.filter(s => s.net < 0).sort((a, b) => a.net - b.net);
+  if (ls.length) L.push({ key: 'lossSku', title: `整体亏钱的SKU ${ls.length} 个`, impact: -ls.reduce((s, x) => s + x.net, 0),
+    action: `最亏的是 <b>${esc(ls[0].sku)}</b>(${peso(ls[0].net)})。逐个看: 涨价、换便宜供应商,或下架。`,
+    detail: simpleTable(ls.slice(0, 30), [['sku', 'SKU'], ['orders', '订单'], ['qty', '数量'], ['sub', '成交额', 1], ['cost', '货品成本', 1], ['net', '净利(含分摊)', 1], ['lossOrders', '亏钱单'], ['refundOrders', '退款单']]) });
+  // 6 佣金把订单吃成亏损
+  const cl = sold.filter(o => o.comm < 0 && o.net < 0);
+  if (cl.length) L.push({ key: 'commLoss', title: `有佣金且亏钱的订单 ${cl.length} 单`, impact: -cl.reduce((s, o) => s + o.comm, 0),
+    action: `这些单付了佣金 ${peso(-cl.reduce((s, o) => s + o.comm, 0))},但订单整体亏钱。检查达人/商品卡佣金率是否过高,低毛利SKU不要开高佣金。`,
+    detail: orderTable(cl, ['orderId', 'sub', 'comm', 'net']) + copyBtn(cl.map(o => o.orderId)) });
+  // 7 商家倒贴运费
+  const sp = sold.filter(o => o.sellerShip < 0);
+  if (sp.length) L.push({ key: 'sellerShip', title: `商家倒贴运费 ${sp.length} 单`, impact: -sp.reduce((s, o) => s + o.sellerShip, 0),
+    action: '这些单的运费由你承担了。检查包邮门槛、商品重量设置是否偏低。',
+    detail: orderTable(sp, ['orderId', 'sub', 'sellerShip', 'weight']) + copyBtn(sp.map(o => o.orderId)) });
+  L.sort((a, b) => b.impact - a.impact);
+  return L;
+}
+const COLDEF = { orderId: ['订单号'], shipDate: ['发货日'], sub: ['成交额', 1], refund: ['退款', 1], cost: ['货品成本', 1], comm: ['佣金', 1], net: ['净利(含分摊)', 1], sellerShip: ['商家运费', 1], ret: ['退货单'], weight: ['预估/计费重量'] };
+function orderTable(list, cols) {
+  const val = (o, c) => c === 'ret' ? (o.ret ? o.ret.retNo + '(' + (o.ret.retStatus || '无状态') + ')' : '') : c === 'weight' ? (o.estW + ' / ' + o.chW) : o[c];
+  return simpleTable(list.slice(0, 200).map(o => { const x = {}; cols.forEach(c => x[c] = val(o, c)); return x; }), cols.map(c => [c, COLDEF[c][0], COLDEF[c][1]])) + (list.length > 200 ? `<div class="hint">只显示前200单,复制按钮包含全部 ${list.length} 单</div>` : '');
+}
+function simpleTable(list, cols) {
+  return `<div class="tbl" style="max-height:340px;margin:8px 0"><table><tr>${cols.map(c => `<th class="${c[2] ? 'num' : ''}">${c[1]}</th>`).join('')}</tr>${list.map(o => `<tr>${cols.map(c => c[2] ? `<td class="num ${cls(o[c[0]])}">${peso(o[c[0]])}</td>` : `<td>${esc(o[c[0]])}</td>`).join('')}</tr>`).join('')}</table></div>`;
+}
+
+// =====================================================================
+// 页面: 周复盘
+// =====================================================================
+function qualityBlock(R) {
+  const ms = Object.keys(R.missingCost);
+  const um = [...R.unmatched.outOfRange, ...R.unmatched.notFound];
+  const items = [];
+  if (ms.length) items.push(`<span class="bad">⚠️ ${ms.length} 个SKU没有成本</span>,这些货按0成本算了,利润会<b>偏高</b>。去"⑤ SKU成本"补上。 ${copyBtn(ms, '缺成本的', 'SKU')}<div class="hint">${ms.slice(0, 20).map(esc).join(' · ')}${ms.length > 20 ? ' …' : ''}</div>`);
+  if (um.length) items.push(`<span class="warn">⚠️ ${um.length} 个订单在马帮里找不到</span>(结算 ${peso(R.unmatchedSettle)} 没扣成本,利润<b>偏高</b>)。到"④ 匹配不上的订单"查看。<br>
+    <span class="hint">按已匹配订单的成本率 ${(R.costRate * 100).toFixed(1)}% 估算,这部分货品成本约 <b>${peso(R.estUnmatchedCost, 0)}</b>,扣掉后净利润约 <b>${peso(R.net - R.estUnmatchedCost, 0)}</b>(估算值,补导马帮数据后会变成准确数)。</span>`);
+  if (!items.length) return `<div class="msg good">✔ 数据完整: 所有订单都匹配上了马帮,所有SKU都有成本。</div>`;
+  return `<div class="msg warnbg"><b>数据完整性(先看这里,影响结论准不准)</b><br>${items.join('<br>')}</div>`;
+}
+function waterfallTable(R) {
+  const w = R.wf; const rows = [];
+  const line = (n, v, c = '', note = '') => rows.push(`<tr class="${c}"><td>${n}${note ? ' <span class="hint">' + note + '</span>' : ''}</td><td class="num ${cls(v)}">${peso(v)}</td><td class="num muted">${w.subAfter ? pct(v, w.subAfter) : ''}</td></tr>`);
+  line('成交额(商家折扣后)', w.subAfter);
+  line('− 退款', w.refund, '', '含未发货就取消的');
+  line('− 平台费', w.platform, '', '佣金费、手续费、物流服务费、优惠券服务费等');
+  line('− 达人佣金', w.affiliate); line('− 商品卡佣金', w.shopAds);
+  if (w.partner) line('− 服务商佣金', w.partner);
+  if (Math.abs(w.deposit) > 0.005) line('± 佣金押金(先扣后退)', w.deposit);
+  line('− 商家运费', w.sellerShip);
+  if (w.gmvMaxFee) line('− GMV Max广告费(订单内)', w.gmvMaxFee);
+  if (w.adjust) line('± 调整', w.adjust);
+  line('= 订单结算', w.orderSettle, 'sum');
+  Object.entries(w.shopFees).forEach(([k, v]) => line('− ' + k, v, '', '不属于单个订单'));
+  line('= 实际到账(结算总额)', w.cash, 'sum');
+  line('− 货品成本', -R.costTotal, '', '按发货日当时的成本; 退货已入库的不算');
+  line('= 净利润', R.net, 'sum final');
+  return `<table class="wf"><tr><th>项目</th><th class="num">金额</th><th class="num">占成交额</th></tr>${rows.join('')}</table>`;
+}
+async function renderWeek() {
+  const shop = $('wShop').value, wk = $('wWeek').value; if (!wk) { $('weekOut').innerHTML = '<div class="card hint">还没有 Income 数据</div>'; return; }
+  $('weekOut').innerHTML = '<div class="card hint">计算中…</div>';
+  const R = await computePeriod(shop, wk, addDays(wk, 6));
+  const leaks = buildLeaks(R);
+  const totalImpact = leaks.reduce((s, l) => s + l.impact, 0);
+  $('weekOut').innerHTML = `
+    <div class="card"><h2>${esc(shortShop(shop))} · ${wk} ~ ${addDays(wk, 6)}</h2>
+      ${qualityBlock(R)}
+      <div class="kpis">
+        <div class="kpi"><div class="l">本周结算订单</div><div class="v">${R.saleOrders}</div></div>
+        <div class="kpi"><div class="l">成交额</div><div class="v">${peso(R.wf.subAfter, 0)}</div></div>
+        <div class="kpi"><div class="l">实际到账</div><div class="v">${peso(R.wf.cash, 0)}</div></div>
+        <div class="kpi big"><div class="l">净利润${R.estUnmatchedCost > 0.5 ? ' <span class="warn">(偏高,见上方)</span>' : ''}</div><div class="v ${cls(R.net)}">${peso(R.net, 0)}</div>${R.estUnmatchedCost > 0.5 ? `<div class="hint">估算约 ${peso(R.net - R.estUnmatchedCost, 0)}</div>` : ''}</div>
+        <div class="kpi"><div class="l">漏洞影响合计</div><div class="v neg">${peso(totalImpact, 0)}</div></div>
+      </div></div>
+    <div class="card"><h2>🔧 漏洞清单(按影响金额排序)</h2>
+      ${leaks.length ? leaks.map((l, i) => `<div class="leak"><div class="t"><span><span class="rank">${i + 1}</span>${l.title}</span><span class="imp">影响 ${peso(l.impact)}</span></div><div class="act">👉 ${l.action}</div><details><summary>展开明细</summary>${l.detail}</details></div>`).join('') : '<div class="hint">本周没发现漏洞 👍</div>'}
+    </div>
+    <div class="card"><h2>本周资金流向</h2>${waterfallTable(R)}</div>`;
+  await saveSnapshot('week', wk, shop, R, leaks);
+}
+// =====================================================================
+// 页面: 月总览
+// =====================================================================
+async function renderMonth() {
+  const shop = $('mShop').value, m = $('mMonth').value; if (!m) { $('monthOut').innerHTML = '<div class="card hint">还没有 Income 数据</div>'; return; }
+  $('monthOut').innerHTML = '<div class="card hint">计算中…</div>';
+  const R = await computePeriod(shop, m + '-01', monthEnd(m));
+  const leaks = buildLeaks(R);
+  await saveSnapshot('month', m, shop, R, leaks);
+  const snaps = (await getAll('snapshots')).filter(s => s.type === 'month' && s.shop === shop).sort((a, b) => a.period.localeCompare(b.period)).slice(-12);
+  const w = R.wf;
+  // 各店铺对比(只在"全部店铺"时)
+  let shopCmp = '';
+  if (shop === ALL) {
+    const rows = [];
+    for (const s of await tiktokShops()) { const r = await computePeriod(s, m + '-01', monthEnd(m)); rows.push({ s, r }); }
+    shopCmp = `<div class="card"><h2>各店铺对比</h2><div class="tbl"><table><tr><th>店铺</th><th class="num">订单</th><th class="num">成交额</th><th class="num">退款率</th><th class="num">平台费率</th><th class="num">佣金率</th><th class="num">广告占比</th><th class="num">实际到账</th><th class="num">净利润</th><th class="num">净利率</th></tr>
+      ${rows.map(({ s, r }) => { const x = r.wf; const ad = Object.entries(x.shopFees).filter(([k]) => k.startsWith('广告')).reduce((t, [, v]) => t + v, 0);
+        return `<tr><td>${esc(s)}</td><td class="num">${r.saleOrders}</td><td class="num">${peso(x.subAfter, 0)}</td><td class="num">${pct(-x.refund, x.subAfter)}</td><td class="num">${pct(-x.platform, x.subAfter)}</td><td class="num">${pct(-(x.affiliate + x.shopAds + x.partner), x.subAfter)}</td><td class="num">${pct(-ad, x.subAfter)}</td><td class="num">${peso(x.cash, 0)}</td><td class="num ${cls(r.net)}">${peso(r.net, 0)}</td><td class="num">${pct(r.net, x.subAfter)}</td></tr>`; }).join('')}
+      </table></div></div>`;
+  }
+  const trend = `<div class="tbl"><table><tr><th>月份</th><th class="num">订单</th><th class="num">成交额</th><th class="num">退款率</th><th class="num">平台费率</th><th class="num">佣金率</th><th class="num">广告+税</th><th class="num">实际到账</th><th class="num">货品成本</th><th class="num">净利润</th><th class="num">净利率</th></tr>
+    ${snaps.map(s => `<tr${s.period === m ? ' style="background:#eef5ff"' : ''}><td>${s.period}</td><td class="num">${s.orders}</td><td class="num">${peso(s.sub, 0)}</td><td class="num">${pct(-s.refund, s.sub)}</td><td class="num">${pct(-s.platform, s.sub)}</td><td class="num">${pct(-s.comm, s.sub)}</td><td class="num">${peso(s.shopFee, 0)}</td><td class="num">${peso(s.cash, 0)}</td><td class="num">${peso(s.cost, 0)}</td><td class="num ${cls(s.net)}">${peso(s.net, 0)}</td><td class="num">${pct(s.net, s.sub)}</td></tr>`).join('')}</table></div>
+    <p class="hint">费率变高要警惕: 平台费、佣金、广告悄悄涨1个点,一个月就是成交额的1%。</p>`;
+  const wds = (await getAll('withdrawals')).filter(x => x.date.startsWith(m) && (shop === ALL || x.shop === shop));
+  const wdSum = wds.reduce((s, x) => s + x.amount, 0);
+  $('monthOut').innerHTML = `
+    <div class="card"><h2>${esc(shortShop(shop))} · ${m}</h2>${qualityBlock(R)}
+      <div class="kpis">
+        <div class="kpi"><div class="l">结算订单</div><div class="v">${R.saleOrders}</div></div>
+        <div class="kpi"><div class="l">成交额</div><div class="v">${peso(w.subAfter, 0)}</div></div>
+        <div class="kpi"><div class="l">实际到账</div><div class="v">${peso(w.cash, 0)}</div></div>
+        <div class="kpi"><div class="l">本月提款(手动记录)</div><div class="v">${peso(wdSum, 0)}</div></div>
+        <div class="kpi big"><div class="l">净利润${R.estUnmatchedCost > 0.5 ? ' <span class="warn">(偏高,见上方)</span>' : ''}</div><div class="v ${cls(R.net)}">${peso(R.net, 0)}</div>${R.estUnmatchedCost > 0.5 ? `<div class="hint">估算约 ${peso(R.net - R.estUnmatchedCost, 0)}</div>` : ''}</div>
+        <div class="kpi"><div class="l">净利率</div><div class="v">${pct(R.net, w.subAfter)}</div></div>
+      </div></div>
+    <div class="grid2"><div class="card"><h2>钱去哪了</h2>${waterfallTable(R)}</div>
+      <div class="card"><h2>本月前5大漏洞</h2>${leaks.slice(0, 5).map((l, i) => `<div class="leak"><div class="t"><span><span class="rank">${i + 1}</span>${l.title}</span><span class="imp">${peso(l.impact, 0)}</span></div></div>`).join('') || '<div class="hint">没有</div>'}<p class="hint">明细和处理建议看"② 周复盘"。</p></div></div>
+    ${shopCmp}
+    <div class="card"><h2>月度趋势</h2>${trend}</div>`;
+}
+async function rebuildMonthSnapshots() {
+  const shop = $('mShop').value; const months = [...$('mMonth').options].map(o => o.value).slice(0, 6);
+  for (const m of months) { const R = await computePeriod(shop, m + '-01', monthEnd(m)); await saveSnapshot('month', m, shop, R, buildLeaks(R)); }
+  toast('✅ 已重算 ' + months.length + ' 个月'); renderMonth();
+}
+async function saveSnapshot(type, period, shop, R, leaks) {
+  const w = R.wf;
+  await putMany('snapshots', [{ key: type + '|' + period + '|' + shop, type, period, shop, savedAt: new Date().toISOString(),
+    orders: R.saleOrders, sub: w.subAfter, refund: w.refund, platform: w.platform, comm: w.affiliate + w.shopAds + w.partner, shopFee: w.shopFeeTotal, cash: w.cash, cost: R.costTotal, net: R.net,
+    unmatched: R.unmatched.outOfRange.length + R.unmatched.notFound.length, missingCost: Object.keys(R.missingCost).length,
+    leaks: leaks.map(l => ({ title: l.title, impact: l.impact })) }]);
+}
+
+// =====================================================================
+// 页面: 匹配不上的订单
+// =====================================================================
+async function renderUnmatched() {
+  const shop = $('uShop').value, s = $('uStart').value, e = $('uEnd').value;
+  if (!s || !e) { $('unmatchedOut').innerHTML = '<div class="card hint">请选择期间</div>'; return; }
+  $('unmatchedOut').innerHTML = '<div class="card hint">查询中…</div>';
+  const R = await computePeriod(shop, s, e, { overdueDays: num($('uDays').value) || 14 });
+  const U = R.unmatched;
+  const oCols = [['orderId', '订单号'], ['shop', '店铺'], ['created', '下单日'], ['settled', '结算日'], ['sub', '成交额', 1], ['settle', '结算', 1]];
+  const sec = (title, list, note, cols) => `<div class="card"><h3>${title} · ${list.length} 单</h3><p class="hint">${note}</p>${list.length ? copyBtn(list.map(o => o.orderId)) + simpleTable(list, cols) : '<div class="hint">没有 👍</div>'}</div>`;
+  const cover = Object.entries(R.mbCover).map(([k, v]) => esc(k) + ' 从 ' + (v || '无数据')).join(' · ');
+  const bCols = [['orderId', '订单号'], ['shop', '店铺'], ['shipDate', '发货日'], ['age', '已过天数'], ['skus', 'SKU'], ['cost', '货品成本', 1]];
+  $('unmatchedOut').innerHTML = `
+    <div class="card"><h2>A. Income 有、马帮找不到</h2><p class="hint">马帮数据覆盖(发货日): ${cover}</p></div>
+    ${sec('A1. 马帮里真的找不到', U.notFound, '下单日期在马帮数据范围内,但马帮里没有这个订单号。可能是马帮漏同步、订单号对不上,或者不是从马帮发的货。复制去马帮/TikTok后台查。', oCols)}
+    ${sec('A2. 马帮数据不够早', U.outOfRange, '下单日期早于你导入的马帮数据。补导更早的马帮订单(按发货时间)就能匹配上。', oCols)}
+    ${sec('A3. 未发货就全额退款/取消(不影响利润)', U.cancelled, '结算为0且全额退款,没发货,没有成本,只做记录。', oCols)}
+    <div class="card"><h2>B. 马帮已发货、Income 还没结算</h2><p class="hint">截至各店 Income 最新结算日: ${Object.entries(R.dataDate).map(([k, v]) => esc(k) + ' ' + (v || '-')).join(' · ')}。只看 Income 覆盖期间内发的货。</p></div>
+    ${sec('B1. 超期未结算(超过 ' + R.overdueDays + ' 天)', R.overdue.sort((a, b) => b.age - a.age), '钱可能到不了: 丢件、拒收、卡在途中。逐单去 TikTok 后台查。', bCols)}
+    ${sec('B2. 在途(正常)', R.pending.sort((a, b) => b.age - a.age), '刚发货不久,正常等待结算。', bCols)}`;
+}
+
+// =====================================================================
+// 页面: 提款记录
+// =====================================================================
+async function addWithdraw() {
+  const rec = { date: $('wdDate').value, shop: $('wdShop').value, amount: num($('wdAmt').value), ref: $('wdRef').value.trim(), bank: $('wdBank').value.trim(), createdAt: new Date().toISOString() };
+  if (!rec.date || !rec.shop || !(rec.amount > 0)) { $('wdMsg').innerHTML = '<div class="msg err">日期、店铺、金额必填</div>'; return; }
+  const dup = (await getAll('withdrawals')).find(x => rec.ref && x.ref === rec.ref);
+  if (dup && !confirm('凭证号 ' + rec.ref + ' 已经记过一次(' + dup.date + ' ' + dup.shop + '),确定还要再记?')) return;
+  await putMany('withdrawals', [rec]);
+  $('wdMsg').innerHTML = `<div class="msg good">✅ 已保存 ${rec.date} ${esc(rec.shop)} ${peso(rec.amount)}</div>`;
+  $('wdAmt').value = ''; $('wdRef').value = '';
+  renderWithdraw();
+}
+async function delWithdraw(id) { if (!confirm('删除这条提款记录?')) return; const t = tx(['withdrawals'], 'readwrite'); t.objectStore('withdrawals').delete(id); await doneP(t); renderWithdraw(); }
+async function renderWithdraw() {
+  const all = (await getAll('withdrawals')).sort((a, b) => b.date.localeCompare(a.date));
+  const banks = [...new Set(all.map(x => x.bank).filter(Boolean))]; $('bankList').innerHTML = banks.map(b => `<option value="${esc(b)}">`).join('');
+  const months = [...new Set(all.map(x => x.date.slice(0, 7)))].sort().reverse();
+  const fm = $('wdFilterMonth'), cur = fm.value; fm.innerHTML = '<option value="">全部月份</option>' + months.map(m => `<option${m === cur ? ' selected' : ''}>${m}</option>`).join('');
+  const fs = $('wdFilterShop').value, mv = fm.value;
+  const list = all.filter(x => (!fs || x.shop === fs) && (!mv || x.date.startsWith(mv)));
+  $('wdTable').querySelector('tbody').innerHTML = list.map(x => `<tr><td>${x.date}</td><td>${esc(x.shop)}</td><td class="num">${peso(x.amount)}</td><td>${esc(x.ref)}</td><td>${esc(x.bank)}</td><td><button class="btn small red" onclick="delWithdraw(${x.id})">删除</button></td></tr>`).join('')
+    + (list.length ? `<tr><td colspan="2"><b>合计</b></td><td class="num"><b>${peso(list.reduce((s, x) => s + x.amount, 0))}</b></td><td colspan="3"></td></tr>` : '<tr><td colspan="6" class="muted">还没有记录</td></tr>');
+  // 结算 vs 提款(按月按店)
+  const inc = await getAll('income'); const agg = {};
+  inc.forEach(r => { const k = r.settled.slice(0, 7) + '|' + r.shop; agg[k] = agg[k] || { s: 0, w: 0 }; agg[k].s += r.settlement; });
+  all.forEach(x => { const k = x.date.slice(0, 7) + '|' + x.shop; agg[k] = agg[k] || { s: 0, w: 0 }; agg[k].w += x.amount; });
+  $('wdCompare').querySelector('tbody').innerHTML = Object.keys(agg).sort().reverse().map(k => { const [m, s] = k.split('|'); const a = agg[k]; return `<tr><td>${m}</td><td>${esc(s)}</td><td class="num">${peso(a.s)}</td><td class="num">${peso(a.w)}</td><td class="num ${cls(a.s - a.w)}">${peso(a.s - a.w)}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">没有数据</td></tr>';
+}
+async function exportWithdraw() {
+  const all = (await getAll('withdrawals')).sort((a, b) => a.date.localeCompare(b.date));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(all.map(x => ({ 日期: x.date, 店铺: x.shop, 提款金额: x.amount, 提款凭证号: x.ref, 目标银行: x.bank }))), '提款记录');
+  XLSX.writeFile(wb, '提款记录_' + today() + '.xlsx');
+}
+
+// =====================================================================
+// 数据管理: 备份 / 恢复 / 清理 / 快照
+// =====================================================================
+const STORES = ['mabang', 'income', 'incomeFiles', 'costs', 'withdrawals', 'snapshots', 'meta'];
+async function backupAll(label) {
+  const data = { app: 'TikTokOpsReview', ver: 1, appVersion: APP_VERSION, dbVersion: db.version, exportedAt: new Date().toISOString() };
+  for (const s of STORES) data[s] = db.objectStoreNames.contains(s) ? await getAll(s) : [];
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = '经营复盘备份_' + today() + (typeof label === 'string' ? '_' + label : '') + '.json'; a.click();
+  if (!$('backupMsg')) return;
+  $('backupMsg').innerHTML = `<div class="msg good">✅ 已导出: 马帮 ${data.mabang.length} 行 · Income ${data.income.length} 行 · 成本记录 ${data.costs.length} 条 · 提款 ${data.withdrawals.length} 条 · 快照 ${data.snapshots.length} 份 (${(blob.size / 1048576).toFixed(1)}MB)</div>`;
+}
+async function restoreAll(file) {
+  const mode = $('restoreMode').value;
+  const data = JSON.parse(await file.text());
+  if (data.app !== 'TikTokOpsReview') { $('backupMsg').innerHTML = '<div class="msg err">这不是本工具的备份文件</div>'; return; }
+  if (mode === 'replace' && !confirm('覆盖会先清空现在的全部数据,确定?')) return;
+  for (const s of STORES) {
+    if (!db.objectStoreNames.contains(s)) continue;
+    const t = tx([s], 'readwrite'); const st = t.objectStore(s);
+    if (mode === 'replace') st.clear();
+    (data[s] || []).forEach(x => { if (mode === 'merge' && ['incomeFiles', 'costs', 'withdrawals'].includes(s)) { const y = { ...x }; delete y.id; st.put(y); } else st.put(x); });
+    await doneP(t);
+  }
+  if (mode === 'merge') await dedupeAfterMerge();
+  incomeIdCache = null; await loadCosts(); await refreshSelectors(); renderIncomeFiles(); renderCost(); renderWithdraw();
+  $('backupMsg').innerHTML = `<div class="msg good">✅ 已${mode === 'replace' ? '覆盖' : '合并'}恢复(备份时间 ${esc(data.exportedAt)})</div>`;
+}
+async function dedupeAfterMerge() {   // 合并恢复后, 自增ID的表去重
+  const sig = { incomeFiles: x => x.fileName + x.importedAt, costs: x => x.sku + x.from + x.cost, withdrawals: x => x.date + x.shop + x.amount + x.ref };
+  for (const s of Object.keys(sig)) {
+    const all = await getAll(s); const seen = new Set(); const del = [];
+    all.forEach(x => { const k = sig[s](x); if (seen.has(k)) del.push(x.id); else seen.add(k); });
+    if (del.length) { const t = tx([s], 'readwrite'); del.forEach(id => t.objectStore(s).delete(id)); await doneP(t); }
+  }
+}
+async function renderStorage() {
+  const c = {}; for (const s of ['mabang', 'income', 'snapshots']) c[s] = await reqP(tx([s]).objectStore(s).count());
+  const ds = await indexKeySet('income', 'settled'); const d = [...ds].sort();
+  let est = ''; if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); est = ` · 浏览器已用 ${(e.usage / 1048576).toFixed(1)}MB`; }
+  $('storageInfo').innerHTML = `明细: 马帮 ${c.mabang} 行 · Income ${c.income} 行(结算日 ${d[0] || '-'} ~ ${d[d.length - 1] || '-'}) · 汇总快照 ${c.snapshots} 份${est}`;
+  const snaps = (await getAll('snapshots')).sort((a, b) => (b.type + b.period).localeCompare(a.type + a.period));
+  $('snapTable').querySelector('tbody').innerHTML = snaps.map(s => `<tr><td>${s.type === 'week' ? '周' : '月'}</td><td>${s.period}</td><td>${esc(shortShop(s.shop))}</td><td class="num">${s.orders}</td><td class="num">${peso(s.cash, 0)}</td><td class="num ${cls(s.net)}">${peso(s.net, 0)}</td><td class="hint">${(s.leaks || []).slice(0, 3).map(l => esc(l.title) + ' ' + peso(l.impact, 0)).join('<br>')}</td><td class="hint">${s.savedAt.slice(0, 16).replace('T', ' ')}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">还没有快照</td></tr>';
+}
+async function purgeOld() {
+  const cutoff = addDays(today(), -183); const mbCutoff = addDays(cutoff, -60);
+  const oldInc = await getRange('income', 'settled', '0000', addDays(cutoff, -1));
+  const oldMb = await getRange('mabang', 'shipDate', '0000', addDays(mbCutoff, -1));
+  if (!oldInc.length && !oldMb.length) { $('purgeMsg').innerHTML = '<div class="msg info">没有6个月前的明细,不用清理</div>'; return; }
+  if (!confirm(`将删除: Income ${oldInc.length} 行(结算日早于 ${cutoff}),马帮 ${oldMb.length} 行(发货日早于 ${mbCutoff})。\n删除前会先为这些月份保存月度快照。建议先导出备份。继续?`)) return;
+  const months = [...new Set(oldInc.map(r => r.settled.slice(0, 7)))]; const shops = await tiktokShops();
+  for (const m of months) for (const s of [ALL, ...shops]) { const R = await computePeriod(s, m + '-01', monthEnd(m)); await saveSnapshot('month', m, s, R, buildLeaks(R)); }
+  let t = tx(['income'], 'readwrite'); oldInc.forEach(r => t.objectStore('income').delete(r.uniqueKey)); await doneP(t);
+  t = tx(['mabang'], 'readwrite'); oldMb.forEach(r => t.objectStore('mabang').delete(r.key)); await doneP(t);
+  incomeIdCache = null;
+  $('purgeMsg').innerHTML = `<div class="msg good">✅ 已为 ${months.length} 个月保存快照,并清理 Income ${oldInc.length} 行、马帮 ${oldMb.length} 行</div>`;
+  renderStorage();
+}
+
+// =====================================================================
+// 下拉框 / 已导入文件列表
+// =====================================================================
+async function refreshSelectors() {
+  const shops = await tiktokShops(); const allShops = await getMeta('shops', []);
+  const settledDays = [...await indexKeySet('income', 'settled')].filter(Boolean).sort();
+  const weeks = [...new Set(settledDays.map(weekStart))].sort().reverse();
+  const months = [...new Set(settledDays.map(d => d.slice(0, 7)))].sort().reverse();
+  const fill = (id, opts, keep = true) => { const el = $(id); const cur = el.value; el.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''); if (keep && [...el.options].some(o => o.value === cur)) el.value = cur; };
+  const shopOpts = [[ALL, '全部TikTok店铺'], ...shops.map(s => [s, s])];
+  ['wShop', 'mShop', 'uShop'].forEach(id => fill(id, shopOpts));
+  fill('wWeek', weeks.map(w => [w, w + ' ~ ' + addDays(w, 6)]));
+  fill('mMonth', months.map(m => [m, m]));
+  fill('wdShop', [...shops, ...allShops.filter(s => !shops.includes(s))].map(s => [s, s]));   // 有Income的店排前面
+  fill('wdFilterShop', [['', '全部店铺'], ...allShops.map(s => [s, s])]);
+  if (!$('uStart').value && weeks.length) { $('uStart').value = weeks[0]; $('uEnd').value = addDays(weeks[0], 6); }
+}
+async function renderIncomeFiles() {
+  const files = (await getAll('incomeFiles')).sort((a, b) => b.importedAt.localeCompare(a.importedAt));
+  $('incomeFileTable').querySelector('tbody').innerHTML = files.map(f => `<tr><td>${f.importedAt.slice(0, 16).replace('T', ' ')}</td><td>${esc(f.fileName)}</td><td><b>${esc(f.shop)}</b></td><td>${esc(f.period)}</td><td class="num">${f.orders}</td><td class="num ok">${f.matched}</td><td class="num ${f.unmatched ? 'warn' : ''}">${f.unmatched}</td><td>${f.check === 'ok' ? '<span class="ok">✔ 一致</span>' : f.check === 'bad' ? '<span class="bad">✘ 报告页 ' + peso(f.reportTotal) + ' / 明细 ' + peso(f.detailTotal) + '</span>' : '<span class="muted">无报告页</span>'}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">还没有导入</td></tr>';
+}
+
+// =====================================================================
+// 启动
+// =====================================================================
+document.querySelectorAll('#nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'p-' + b.dataset.p));
+  if (b.dataset.p === 'data') renderStorage();
+  if (b.dataset.p === 'withdraw') renderWithdraw();
+  if (b.dataset.p === 'cost') renderCost();
+});
+const drop = $('drop');
+drop.onclick = () => $('fileInput').click();
+$('fileInput').onchange = e => { handleFiles([...e.target.files]); e.target.value = ''; };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); handleFiles([...e.dataTransfer.files]); };
+$('restoreFile').onchange = e => { if (e.target.files[0]) restoreAll(e.target.files[0]); e.target.value = ''; };
+$('wdDate').value = today();
+
+(async () => {
+  try {
+    $('appVer').textContent = '版本 ' + APP_VERSION;
+    if (typeof XLSX === 'undefined') { logImport('❌ Excel 读取组件没加载成功: 请确认 xlsx.full.min.js 和本文件放在同一个文件夹', 'err'); }
+    await openDB(); await loadCosts(); await refreshSelectors(); renderIncomeFiles(); renderCost();
+  } catch (e) { console.error(e); logImport('❌ ' + esc(e.message), 'err'); }
+})();
+</script>
+</body>
+</html>
