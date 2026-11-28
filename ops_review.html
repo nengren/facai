@@ -81,7 +81,7 @@
 <header>
   <h1>TikTok 经营复盘</h1>
   <span class="sub">每周看漏洞清单 · 每月看总览 · 一律按结算日期</span>
-  <span class="search"><textarea id="qInput" rows="1" placeholder="🔍 查订单: 粘贴订单号(可多个)后按回车"></textarea><button class="btn small" onclick="searchOrders()">查询</button></span>
+  <span class="search"><textarea id="qInput" rows="1" placeholder="🔍 查订单: 粘贴订单号(可多个)后按回车"></textarea><button class="btn small" onclick="searchOrders()">查询</button><button class="btn small gray" title="清空搜索框里的订单号" onclick="$('qInput').value=''; $('qInput').focus()">清空</button></span>
   <span class="sub" id="appVer" style="margin-left:auto"></span>
 </header>
 <div id="drawer" style="display:none"><div class="dmask" onclick="closeDrawer()"></div><div class="dpanel">
@@ -280,7 +280,7 @@ function shortShop(s) { return s === ALL ? '全部TikTok店铺' : s; }
 // =====================================================================
 // 数据库 (IndexedDB) — 独立库名, 不碰旧工具的数据
 // =====================================================================
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const DB_NAME = 'TikTokOpsReview';
 // 数据结构定义 —— 规则: 只加不删、不改名。新版本只在这里追加表/索引, 并把 DB_VER 加 1。
 const DB_VER = 1;
