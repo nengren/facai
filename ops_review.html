@@ -22,7 +22,7 @@
   nav { display: flex; gap: 4px; padding: 10px 24px; background: #fff; border-bottom: 1px solid #e5e5ea; position: sticky; top: 53px; z-index: 19; flex-wrap: wrap; }
   nav button { background: transparent; color: #1d1d1f; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; }
   nav button.active { background: #007aff; color: #fff; }
-  main { max-width: 1400px; margin: 0 auto; padding: 20px 24px 60px; }
+  main { max-width: 1400px; margin: 0 auto; padding: 20px 24px 100px; }
   .page { display: none; } .page.active { display: block; }
   .card { background: #fff; border-radius: 12px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
   .card h2 { font-size: 17px; margin-bottom: 6px; }
@@ -60,6 +60,20 @@
   .toast { position: fixed; right: 20px; top: 70px; background: #1d1d1f; color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 99; }
   button.cp { border: none; background: #eef3ff; color: #007aff; border-radius: 6px; padding: 2px 7px; margin-left: 6px; font-size: 12px; cursor: pointer; vertical-align: middle; }
   button.cp:hover { background: #d9e6ff; }
+  header .search { display: flex; gap: 6px; align-items: center; }
+  header .search textarea { width: 300px; height: 32px; resize: none; padding: 6px 10px; border: 1px solid #d1d1d6; border-radius: 8px; font-size: 13px; font-family: inherit; overflow: hidden; }
+  a.oid { color: #007aff; cursor: pointer; text-decoration: none; } a.oid:hover { text-decoration: underline; }
+  .selbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; background: #1d1d1f; color: #fff; padding: 10px 16px; border-radius: 12px; display: flex; gap: 10px; align-items: center; z-index: 60; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+  .selbar b { font-size: 16px; }
+  #drawer .dmask { position: fixed; inset: 0; background: rgba(0,0,0,.25); z-index: 70; }
+  #drawer .dpanel { position: fixed; top: 0; right: 0; bottom: 0; width: min(860px, 96vw); background: #f2f3f5; z-index: 71; display: flex; flex-direction: column; box-shadow: -6px 0 24px rgba(0,0,0,.15); }
+  #drawer .dtop { display: flex; gap: 8px; align-items: center; padding: 14px 18px; background: #fff; border-bottom: 1px solid #e5e5ea; } #drawer .dtop b { margin-right: auto; font-size: 16px; }
+  #drawerBody { overflow: auto; padding: 14px 18px 40px; }
+  .ocard { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  .ocard h4 { margin: 12px 0 6px; font-size: 14px; } .ocard table { font-size: 13px; }
+  .ohead { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .oidbig { font-size: 16px; font-weight: 700; }
+  .verdict { margin-left: auto; font-weight: 700; padding: 3px 10px; border-radius: 8px; background: #f2f3f5; }
+  .formula { background: #eef5ff; border-radius: 8px; padding: 10px 12px; line-height: 1.8; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -67,8 +81,16 @@
 <header>
   <h1>TikTok 经营复盘</h1>
   <span class="sub">每周看漏洞清单 · 每月看总览 · 一律按结算日期</span>
+  <span class="search"><textarea id="qInput" rows="1" placeholder="🔍 查订单: 粘贴订单号(可多个)后按回车"></textarea><button class="btn small" onclick="searchOrders()">查询</button></span>
   <span class="sub" id="appVer" style="margin-left:auto"></span>
 </header>
+<div id="drawer" style="display:none"><div class="dmask" onclick="closeDrawer()"></div><div class="dpanel">
+  <div class="dtop"><b id="drawerTitle">订单详情</b><button class="btn small gray" id="drawerCopy">📋 复制这些订单号</button><button class="btn small gray" onclick="closeDrawer()">关闭 (Esc)</button></div>
+  <div id="drawerBody"></div></div></div>
+<div id="selBar" class="selbar" style="display:none">已选 <b id="selCount">0</b> 单
+  <button class="btn" onclick="copyText(selectedIds().join('\n'), selectedIds().length + '个订单号')">📋 复制已选单号</button>
+  <button class="btn gray" onclick="lookupOrders(selectedIds())">🔍 查看已选详情</button>
+  <button class="btn gray" onclick="clearSel()">清空选择</button></div>
 <nav id="nav">
   <button data-p="import" class="active">① 导入数据</button>
   <button data-p="week">② 周复盘 · 漏洞清单</button>
@@ -258,7 +280,7 @@ function shortShop(s) { return s === ALL ? '全部TikTok店铺' : s; }
 // =====================================================================
 // 数据库 (IndexedDB) — 独立库名, 不碰旧工具的数据
 // =====================================================================
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const DB_NAME = 'TikTokOpsReview';
 // 数据结构定义 —— 规则: 只加不删、不改名。新版本只在这里追加表/索引, 并把 DB_VER 加 1。
 const DB_VER = 1;
@@ -712,7 +734,9 @@ async function computePeriod(shop, start, end, opts = {}) {
   files.forEach(f => { if (!shopsInScope.includes(f.shop)) return;
     if (f.settledMax && (!dataDate[f.shop] || f.settledMax > dataDate[f.shop])) dataDate[f.shop] = f.settledMax;
     if (f.settledMin && (!incCover[f.shop] || f.settledMin < incCover[f.shop])) incCover[f.shop] = f.settledMin; });
-  const pending = [], overdue = [];
+  // 三类: 超期未结算(在 Income 覆盖期内等了超过N天) / 无法判断(距今超过N天, 但 Income 没导到发货日+N天) / 正常在途(距今不到N天)
+  const pending = [], overdue = [], unknown = [];
+  const now = today();
   for (const s of shopsInScope) {
     if (!dataDate[s]) continue;
     const arr = mbByShop[s];
@@ -720,14 +744,17 @@ async function computePeriod(shop, start, end, opts = {}) {
     Object.entries(byO).forEach(([id, lines]) => {
       if (incIds.has(id)) return;
       const sd = lines[0].shipDate; if (!sd || sd < incCover[s]) return;   // 早于 Income 覆盖范围的不判
-      const age = daysBetween(sd, dataDate[s]);
+      const waitDays = daysBetween(sd, dataDate[s]);   // Income 数据里已经等了几天
+      const ageToday = daysBetween(sd, now);           // 发货到今天几天
       const cost = lines.reduce((t, l) => t + (costAt(l.sku, sd) || 0) * l.qty, 0);
-      const item = { orderId: id, shop: s, shipDate: sd, age, cost, skus: lines.map(l => l.sku + '×' + l.qty).join(', ') };
-      (age > overdueDays ? overdue : pending).push(item);
+      const item = { orderId: id, shop: s, shipDate: sd, age: waitDays, waitDays, ageToday, cutoff: dataDate[s], cost, skus: lines.map(l => l.sku + '×' + l.qty).join(', ') };
+      if (waitDays > overdueDays) overdue.push(item);
+      else if (ageToday > overdueDays) unknown.push(item);
+      else pending.push(item);
     });
   }
 
-  return { shop, start, end, wf, mbCover, costRate, estUnmatchedCost, orders: [...orders.values()], saleOrders, adPerOrder, costTotal, net: wf.cash - costTotal, unmatched, unmatchedSettle, missingCost, skus: Object.values(skus), pending, overdue, overdueDays, dataDate };
+  return { shop, start, end, wf, mbCover, costRate, estUnmatchedCost, orders: [...orders.values()], saleOrders, adPerOrder, costTotal, net: wf.cash - costTotal, unmatched, unmatchedSettle, missingCost, skus: Object.values(skus), pending, overdue, unknown, overdueDays, dataDate };
 }
 
 // =====================================================================
@@ -759,7 +786,7 @@ function buildLeaks(R) {
   // 4 超期未结算
   if (R.overdue.length) L.push({ key: 'overdue', title: `发货超过 ${R.overdueDays} 天还没结算 ${R.overdue.length} 单`, impact: R.overdue.reduce((s, o) => s + o.cost, 0),
     action: '可能丢件、拒收或卡在途中,钱一直没到。去 TikTok 后台逐单查物流和订单状态。(影响金额按货品成本估)',
-    detail: simpleTable(R.overdue.slice().sort((a, b) => b.age - a.age), [['orderId', '订单号'], ['shop', '店铺'], ['shipDate', '发货日'], ['age', '已过天数'], ['skus', 'SKU'], ['cost', '货品成本', 1]]) + copyBtn(R.overdue.map(o => o.orderId)) });
+    detail: simpleTable(R.overdue.slice().sort((a, b) => b.ageToday - a.ageToday), B_COLS) + copyBtn(R.overdue.map(o => o.orderId)) });
   // 5 亏钱的SKU
   const ls = R.skus.filter(s => s.net < 0).sort((a, b) => a.net - b.net);
   if (ls.length) L.push({ key: 'lossSku', title: `整体亏钱的SKU ${ls.length} 个`, impact: -ls.reduce((s, x) => s + x.net, 0),
@@ -778,18 +805,134 @@ function buildLeaks(R) {
   L.sort((a, b) => b.impact - a.impact);
   return L;
 }
+const B_COLS = [['orderId', '订单号'], ['shop', '店铺'], ['shipDate', '发货日'], ['ageToday', '距今天数'], ['cutoff', 'Income截至'], ['waitDays', '截至时已等天数'], ['skus', 'SKU'], ['cost', '货品成本', 1]];
 const COLDEF = { orderId: ['订单号'], shipDate: ['发货日'], sub: ['成交额', 1], refund: ['退款', 1], cost: ['货品成本', 1], comm: ['佣金', 1], net: ['净利(含分摊)', 1], sellerShip: ['商家运费', 1], ret: ['退货单'], weight: ['预估/计费重量'] };
 function orderTable(list, cols) {
   const val = (o, c) => c === 'ret' ? (o.ret ? o.ret.retNo + '(' + (o.ret.retStatus || '无状态') + ')' : '') : c === 'weight' ? (o.estW + ' / ' + o.chW) : o[c];
   return simpleTable(list.slice(0, 200).map(o => { const x = {}; cols.forEach(c => x[c] = val(o, c)); return x; }), cols.map(c => [c, COLDEF[c][0], COLDEF[c][1]])) + (list.length > 200 ? `<div class="hint">只显示前200单,复制按钮包含全部 ${list.length} 单</div>` : '');
 }
 function simpleTable(list, cols) {
-  // 订单号列: 后面加一个复制按钮, 点一下只复制这一个订单号
+  // 有订单号的表: 最左边加勾选框(表头=全选本表); 订单号可点开详情; 后面加单个复制按钮
+  const hasId = cols.some(c => c[0] === 'orderId');
   const cell = (o, c) => c[2] ? `<td class="num ${cls(o[c[0]])}">${peso(o[c[0]])}</td>`
-    : c[0] === 'orderId' ? `<td style="white-space:nowrap">${esc(o.orderId)}<button class="cp" title="复制这个订单号" onclick="copyText(this.dataset.id, '订单号 ' + this.dataset.id)" data-id="${esc(o.orderId)}">📋 复制</button></td>`
+    : c[0] === 'orderId' ? `<td style="white-space:nowrap"><a class="oid" title="查看这单详情" data-id="${esc(o.orderId)}" onclick="lookupOrders([this.dataset.id])">${esc(o.orderId)}</a><button class="cp" title="复制这个订单号" onclick="copyText(this.dataset.id, '订单号 ' + this.dataset.id)" data-id="${esc(o.orderId)}">📋 复制</button></td>`
     : `<td>${esc(o[c[0]])}</td>`;
-  return `<div class="tbl" style="max-height:340px;margin:8px 0"><table><tr>${cols.map(c => `<th class="${c[2] ? 'num' : ''}">${c[1]}</th>`).join('')}</tr>${list.map(o => `<tr>${cols.map(c => cell(o, c)).join('')}</tr>`).join('')}</table></div>`;
+  const selTh = hasId ? '<th style="width:28px"><input type="checkbox" class="selAll" title="全选本表"></th>' : '';
+  const selTd = o => hasId ? `<td><input type="checkbox" class="sel" data-id="${esc(o.orderId)}"></td>` : '';
+  return `<div class="tbl" style="max-height:340px;margin:8px 0"><table><tr>${selTh}${cols.map(c => `<th class="${c[2] ? 'num' : ''}">${c[1]}</th>`).join('')}</tr>${list.map(o => `<tr>${selTd(o)}${cols.map(c => cell(o, c)).join('')}</tr>`).join('')}</table></div>`;
 }
+
+// =====================================================================
+// 勾选订单 + 底部操作栏
+// =====================================================================
+let lastSelBox = null;
+function selectedIds() { return [...new Set([...document.querySelectorAll('input.sel:checked')].map(x => x.dataset.id))]; }
+function syncSel() {
+  const ids = selectedIds();
+  $('selCount').textContent = ids.length;
+  $('selBar').style.display = ids.length ? 'flex' : 'none';
+}
+function clearSel() { document.querySelectorAll('input.sel, input.selAll').forEach(x => x.checked = false); lastSelBox = null; syncSel(); }
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (t.matches && t.matches('input.sel')) {
+    const tbl = t.closest('table'); const boxes = [...tbl.querySelectorAll('input.sel')];
+    if (e.shiftKey && lastSelBox && lastSelBox.closest('table') === tbl) {   // Shift 连选
+      const a = boxes.indexOf(lastSelBox), b = boxes.indexOf(t); const lo = Math.min(a, b), hi = Math.max(a, b);
+      boxes.slice(lo, hi + 1).forEach(x => x.checked = t.checked);
+    }
+    lastSelBox = t; syncSel();
+  } else if (t.matches && t.matches('input.selAll')) {
+    t.closest('table').querySelectorAll('input.sel').forEach(x => x.checked = t.checked); syncSel();
+  }
+});
+
+// =====================================================================
+// 订单查询(顶部搜索框 / 点订单号 / 查看已选)
+// =====================================================================
+function parseIds(text) { return [...new Set(String(text || '').split(/[\s,，;；]+/).map(cleanStr).filter(Boolean))]; }
+function searchOrders() { const ids = parseIds($('qInput').value); if (ids.length) lookupOrders(ids); }
+const allocCache = {};
+async function weekAlloc(shop, wk) {   // 和周复盘一样的分摊口径: 广告按单均摊, 其他店铺级费用按成交额比例
+  const k = shop + '|' + wk; if (allocCache[k]) return allocCache[k];
+  const rows = (await getRange('income', 'settled', wk, addDays(wk, 6))).filter(r => r.shop === shop);
+  const sub = {}, sale = new Set(); let ad = 0, other = 0;
+  rows.forEach(r => {
+    if (!r.isOrder) { if (r.feeLabel.startsWith('广告')) ad += r.settlement; else other += r.settlement; return; }
+    sub[r.orderId] = (sub[r.orderId] || 0) + r.subAfter; if (r.subAfter > 0) sale.add(r.orderId);
+  });
+  let saleSub = 0; sale.forEach(id => saleSub += Math.max(sub[id], 0));
+  return allocCache[k] = { adPer: sale.size ? ad / sale.size : 0, other, saleSub, sub };
+}
+async function lookupOrders(ids) {
+  ids = [...new Set(ids)];
+  openDrawer(`<div class="hint">查询 ${ids.length} 个订单…</div>`, ids.length);
+  for (const k in allocCache) delete allocCache[k];
+  const mb = await getByIndexKeys('mabang', 'orderId', ids);
+  const inc = await getByIndexKeys('income', 'orderId', ids);
+  const files = await getAll('incomeFiles'); const cutoff = {}, cover = {};
+  files.forEach(f => { if (f.settledMax && (!cutoff[f.shop] || f.settledMax > cutoff[f.shop])) cutoff[f.shop] = f.settledMax; if (f.settledMin && (!cover[f.shop] || f.settledMin < cover[f.shop])) cover[f.shop] = f.settledMin; });
+  const cards = [];
+  for (const id of ids) cards.push(await orderCard(id, mb.filter(m => m.orderId === id), inc.filter(r => r.orderId === id && r.isOrder).sort((a, b) => a.settled.localeCompare(b.settled)), cutoff, cover));
+  openDrawer(cards.join(''), ids.length, ids);
+}
+async function orderCard(id, lines, rows, cutoff, cover) {
+  const shop = (lines[0] || rows[0] || {}).shop || '';
+  const head = (verdict, cls2) => `<div class="ocard"><div class="ohead"><span class="oidbig">${esc(id)}</span><button class="cp" onclick="copyText('${esc(id)}','订单号 ${esc(id)}')">📋 复制</button><span class="tag">${esc(shop) || '店铺未知'}</span><span class="verdict ${cls2}">${verdict}</span></div>`;
+  if (!lines.length && !rows.length) return head('两边都找不到', 'bad') + `<div class="hint">马帮订单和 Income 里都没有这个订单号。检查号码是否完整,或者这段时间的数据还没导入。</div></div>`;
+  // 马帮
+  const shipDate = lines[0] ? lines[0].shipDate : '';
+  const ret = lines.find(l => l.retNo);
+  let goodsCost = 0; const missing = [];
+  const lineHtml = lines.map(l => { const c = costAt(l.sku, l.shipDate); if (c == null) missing.push(l.sku); const sub = (c || 0) * l.qty; goodsCost += sub;
+    return `<tr><td>${esc(l.sku)}</td><td class="num">${l.qty}</td><td class="num">${c == null ? '<span class="bad">缺成本</span>' : peso(c)}</td><td class="num">${peso(sub)}</td></tr>`; }).join('');
+  const mbHtml = lines.length ? `<h4>马帮</h4><div class="hint">订单状态 ${esc(lines[0].status || '-')} · 发货日 ${shipDate || '-'} · 退货单 ${ret ? esc(ret.retNo) + '(' + esc(ret.retStatus || '无状态') + ')' : '无'}</div>
+    <table><tr><th>SKU</th><th class="num">数量</th><th class="num">单位成本(发货日当时)</th><th class="num">成本小计</th></tr>${lineHtml}<tr><td colspan="3"><b>货品成本合计</b></td><td class="num"><b>${peso(goodsCost)}</b></td></tr></table>`
+    : `<h4>马帮</h4><div class="warn">马帮里没有这个订单号${cover[shop] ? '' : ''}(没有成本,利润算不准)。</div>`;
+  // Income
+  const S = k => rows.reduce((s, r) => s + r[k], 0);
+  const incHtml = rows.length ? `<h4>TikTok 结算记录(${rows.length} 条)</h4><div class="tbl" style="max-height:none"><table><tr><th>结算日</th><th class="num">成交额</th><th class="num">退款</th><th class="num">平台费</th><th class="num">达人佣金</th><th class="num">商品卡佣金</th><th class="num">商家运费</th><th class="num">结算金额</th></tr>
+    ${rows.map(r => { const plat = r.totalFees - r.affiliate - r.shopAds - r.partner - r.deposit - r.sellerShip - r.gmvMaxFee;
+      return `<tr><td>${r.settled}</td><td class="num">${peso(r.subAfter)}</td><td class="num ${cls(r.refundAfter)}">${peso(r.refundAfter)}</td><td class="num">${peso(plat)}</td><td class="num">${peso(r.affiliate)}</td><td class="num">${peso(r.shopAds)}</td><td class="num">${peso(r.sellerShip)}</td><td class="num"><b>${peso(r.settlement)}</b></td></tr>`; }).join('')}
+    ${rows.length > 1 ? `<tr><td><b>合计</b></td><td class="num">${peso(S('subAfter'))}</td><td class="num">${peso(S('refundAfter'))}</td><td></td><td class="num">${peso(S('affiliate'))}</td><td class="num">${peso(S('shopAds'))}</td><td class="num">${peso(S('sellerShip'))}</td><td class="num"><b>${peso(S('settlement'))}</b></td></tr>` : ''}</table></div>`
+    : '';
+  // 没有结算记录: 按 B 方向三分类说明
+  if (!rows.length) {
+    const c = cutoff[shop], age = shipDate ? daysBetween(shipDate, today()) : null, wait = (c && shipDate) ? daysBetween(shipDate, c) : null;
+    let v = '还没有结算记录', why = '';
+    if (!c) why = '这个店还没有导入过 Income。';
+    else if (shipDate && shipDate < cover[shop]) why = `发货日早于这个店 Income 的最早日期 ${cover[shop]},可能是更早的结算单没导入。`;
+    else if (wait > 14) { v = '超期未结算'; why = `发货后在 Income 数据范围内已经等了 ${wait} 天(数据截至 ${c})还没结算。可能丢件、拒收或卡在途中,去 TikTok 后台查。`; }
+    else if (age > 14) { v = '无法判断'; why = `发货已 ${age} 天,但这个店 Income 只导到 ${c},不知道有没有结算 → 补导最新 Income。`; }
+    else why = `发货 ${age} 天,正常在途。`;
+    return head(v, v === '超期未结算' ? 'bad' : 'warn') + mbHtml + `<h4>TikTok 结算</h4><div class="hint">${why}</div></div>`;
+  }
+  // 有结算: 算净利润(口径同周复盘)
+  const sub = S('subAfter'), refund = S('refundAfter'), settle = S('settlement');
+  const fullRefund = sub > 0 && -refund >= sub * 0.9;
+  const goodsBack = fullRefund && ret && /处理完毕|完成|completed|done/i.test(ret.retStatus);
+  const cost = lines.length ? (goodsBack ? 0 : goodsCost) : 0;
+  const saleRow = rows.find(r => r.subAfter > 0);
+  let alloc = 0, allocNote = '没有成交记录,不分摊';
+  if (saleRow) { const wk = weekStart(saleRow.settled); const a = await weekAlloc(shop, wk); const mySub = Math.max(a.sub[id] || 0, 0);
+    alloc = a.adPer + (a.saleSub ? a.other * mySub / a.saleSub : 0); allocNote = `按成交所在周 ${wk} 分摊: 广告 ${peso(-a.adPer)}/单 + 税等按成交额比例`; }
+  const net = settle + alloc - cost;
+  let verdict, vc;
+  if (!lines.length) { verdict = Math.abs(settle) < 0.005 && fullRefund ? '未发货就退款(不影响利润)' : '马帮找不到(缺成本)'; vc = 'warn'; }
+  else if (fullRefund) { verdict = goodsBack ? '已退款,货已退回' : (ret ? '已退款,退货还没入库' : '已退款,货没退回'); vc = goodsBack ? 'warn' : 'bad'; }
+  else if (net < 0) { verdict = '亏钱单 ' + peso(net); vc = 'bad'; }
+  else { verdict = '赚 ' + peso(net); vc = 'ok'; }
+  const formula = `<h4>净利润怎么算的</h4><div class="formula">结算合计 ${peso(settle)} − 货品成本 ${peso(cost)}${goodsBack ? '(货已退回,不算)' : ''} ${alloc < 0 ? '−' : '+'} 分摊费用 ${peso(Math.abs(alloc))} = <b class="${cls(net)}">${peso(net)}</b><div class="hint">${allocNote}${missing.length ? ' · <span class="bad">有SKU缺成本,利润偏高</span>' : ''}${!lines.length ? ' · <span class="bad">马帮没有这单,成本按0算</span>' : ''}</div></div>`;
+  return head(verdict, vc) + mbHtml + incHtml + formula + '</div>';
+}
+function openDrawer(html, n, ids) {
+  $('drawerTitle').textContent = '订单详情 · ' + n + ' 单';
+  $('drawerCopy').style.display = ids && ids.length > 1 ? '' : 'none';
+  $('drawerCopy').onclick = () => copyText((ids || []).join('\n'), (ids || []).length + '个订单号');
+  $('drawerBody').innerHTML = html; $('drawer').style.display = 'block'; $('drawerBody').scrollTop = 0;
+}
+function closeDrawer() { $('drawer').style.display = 'none'; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 
 // =====================================================================
 // 页面: 周复盘
@@ -801,6 +944,10 @@ function qualityBlock(R) {
   if (ms.length) items.push(`<span class="bad">⚠️ ${ms.length} 个SKU没有成本</span>,这些货按0成本算了,利润会<b>偏高</b>。去"⑤ SKU成本"补上。 ${copyBtn(ms, '缺成本的', 'SKU')}<div class="hint">${ms.slice(0, 20).map(esc).join(' · ')}${ms.length > 20 ? ' …' : ''}</div>`);
   if (um.length) items.push(`<span class="warn">⚠️ ${um.length} 个订单在马帮里找不到</span>(结算 ${peso(R.unmatchedSettle)} 没扣成本,利润<b>偏高</b>)。到"④ 匹配不上的订单"查看。<br>
     <span class="hint">按已匹配订单的成本率 ${(R.costRate * 100).toFixed(1)}% 估算,这部分货品成本约 <b>${peso(R.estUnmatchedCost, 0)}</b>,扣掉后净利润约 <b>${peso(R.net - R.estUnmatchedCost, 0)}</b>(估算值,补导马帮数据后会变成准确数)。</span>`);
+  if (R.unknown && R.unknown.length) {
+    const sh = [...new Set(R.unknown.map(o => o.shop))].map(s => esc(s) + ' 截至 ' + (R.dataDate[s] || '-')).join(' · ');
+    items.push(`<span class="warn">⚠️ ${R.unknown.length} 单发货已超过 ${R.overdueDays} 天,但 Income 没导到那么新</span>,没法判断钱有没有到。补导最新的 Income 就能判断。<span class="hint">(${sh})</span>`);
+  }
   if (!items.length) return `<div class="msg good">✔ 数据完整: 所有订单都匹配上了马帮,所有SKU都有成本。</div>`;
   return `<div class="msg warnbg"><b>数据完整性(先看这里,影响结论准不准)</b><br>${items.join('<br>')}</div>`;
 }
@@ -843,6 +990,7 @@ async function renderWeek() {
       ${leaks.length ? leaks.map((l, i) => `<div class="leak"><div class="t"><span><span class="rank">${i + 1}</span>${l.title}</span><span class="imp">影响 ${peso(l.impact)}</span></div><div class="act">👉 ${l.action}</div><details><summary>展开明细</summary>${l.detail}</details></div>`).join('') : '<div class="hint">本周没发现漏洞 👍</div>'}
     </div>
     <div class="card"><h2>本周资金流向</h2>${waterfallTable(R)}</div>`;
+  syncSel();
   await saveSnapshot('week', wk, shop, R, leaks);
 }
 // =====================================================================
@@ -911,15 +1059,20 @@ async function renderUnmatched() {
   const oCols = [['orderId', '订单号'], ['shop', '店铺'], ['created', '下单日'], ['settled', '结算日'], ['sub', '成交额', 1], ['settle', '结算', 1]];
   const sec = (title, list, note, cols) => `<div class="card"><h3>${title} · ${list.length} 单</h3><p class="hint">${note}</p>${list.length ? copyBtn(list.map(o => o.orderId)) + simpleTable(list, cols) : '<div class="hint">没有 👍</div>'}</div>`;
   const cover = Object.entries(R.mbCover).map(([k, v]) => esc(k) + ' 从 ' + (v || '无数据')).join(' · ');
-  const bCols = [['orderId', '订单号'], ['shop', '店铺'], ['shipDate', '发货日'], ['age', '已过天数'], ['skus', 'SKU'], ['cost', '货品成本', 1]];
+  const bCols = B_COLS;
+  const now = today();
+  const cutoffInfo = Object.entries(R.dataDate).map(([k, v]) => { const lag = v ? daysBetween(v, now) : null;
+    return `<div>${esc(k)}: Income 截至 <b>${v || '无数据'}</b>${lag != null ? ` <span class="${lag > 7 ? 'bad' : 'ok'}">(距今 ${lag} 天${lag > 7 ? ',该补导了' : ''})</span>` : ''}</div>`; }).join('');
   $('unmatchedOut').innerHTML = `
     <div class="card"><h2>A. Income 有、马帮找不到</h2><p class="hint">马帮数据覆盖(发货日): ${cover}</p></div>
     ${sec('A1. 马帮里真的找不到', U.notFound, '下单日期在马帮数据范围内,但马帮里没有这个订单号。可能是马帮漏同步、订单号对不上,或者不是从马帮发的货。复制去马帮/TikTok后台查。', oCols)}
     ${sec('A2. 马帮数据不够早', U.outOfRange, '下单日期早于你导入的马帮数据。补导更早的马帮订单(按发货时间)就能匹配上。', oCols)}
     ${sec('A3. 未发货就全额退款/取消(不影响利润)', U.cancelled, '结算为0且全额退款,没发货,没有成本,只做记录。', oCols)}
-    <div class="card"><h2>B. 马帮已发货、Income 还没结算</h2><p class="hint">截至各店 Income 最新结算日: ${Object.entries(R.dataDate).map(([k, v]) => esc(k) + ' ' + (v || '-')).join(' · ')}。只看 Income 覆盖期间内发的货。</p></div>
-    ${sec('B1. 超期未结算(超过 ' + R.overdueDays + ' 天)', R.overdue.sort((a, b) => b.age - a.age), '钱可能到不了: 丢件、拒收、卡在途中。逐单去 TikTok 后台查。', bCols)}
-    ${sec('B2. 在途(正常)', R.pending.sort((a, b) => b.age - a.age), '刚发货不久,正常等待结算。', bCols)}`;
+    <div class="card"><h2>B. 马帮已发货、Income 里还没有结算记录</h2>${cutoffInfo}<p class="hint">"距今天数" = 发货日到今天; "截至时已等天数" = 发货日到这个店 Income 数据最后一天。只看 Income 覆盖期间内发的货。</p></div>
+    ${sec('B1. 超期未结算', R.overdue.sort((a, b) => b.ageToday - a.ageToday), '在 Income 数据范围内已经等了超过 ' + R.overdueDays + ' 天还没结算。钱可能到不了: 丢件、拒收、卡在途中。逐单去 TikTok 后台查。', bCols)}
+    ${sec('B2. 无法判断(Income 没导到这段时间)', R.unknown.sort((a, b) => b.ageToday - a.ageToday), '发货已超过 ' + R.overdueDays + ' 天,但这个店的 Income 还没导到"发货日+' + R.overdueDays + '天",不知道有没有结算。不是订单的问题,是数据不够新 → 补导这个店最新的 Income。', bCols)}
+    ${sec('B3. 正常在途', R.pending.sort((a, b) => b.ageToday - a.ageToday), '发货不到 ' + R.overdueDays + ' 天,正常等待结算。', bCols)}`;
+  syncSel();
 }
 
 // =====================================================================
@@ -1045,6 +1198,7 @@ async function renderIncomeFiles() {
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('active', x === b));
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'p-' + b.dataset.p));
+  clearSel();
   if (b.dataset.p === 'data') renderStorage();
   if (b.dataset.p === 'withdraw') renderWithdraw();
   if (b.dataset.p === 'cost') renderCost();
@@ -1057,6 +1211,7 @@ drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); handleFiles([...e.dataTransfer.files]); };
 $('restoreFile').onchange = e => { if (e.target.files[0]) restoreAll(e.target.files[0]); e.target.value = ''; };
 $('wdDate').value = today();
+$('qInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); searchOrders(); } });
 
 (async () => {
   try {
