@@ -1,0 +1,8 @@
+# 业务数据和备份绝不进仓库
+*.xlsx
+*.xls
+*.csv
+*.json
+备份/
+backups/
+.DS_Store
