@@ -4,7 +4,8 @@
 
 ## 工作方式
 - 先讨论清楚方案再写代码；只改需求相关的部分，其他代码不动。
-- 每次改动走分支 + Pull Request，由 Ken 合并；PR 说明要写：改了什么、哪些没动、是否改了数据结构、怎么验证的。
+- 部署在 GitHub Pages（https://nengren.github.io/facai/），合并到 main 即上线。
+- 每次改动单独开一个新分支 + 新 Pull Request（不要往已有 PR 里追加），由 Ken 合并；PR 说明要写：改了什么、哪些没动、是否改了数据结构、怎么验证的。
 - 每个 PR 都要更新 `ops_review.html` 里的 `APP_VERSION` 和 `CHANGELOG.md`。
 
 ## 数据兼容（最重要）
@@ -21,4 +22,4 @@
 
 ## 测试
 - 用 Ken 提供的真实马帮/Income/成本文件测试，**真实数据文件绝不提交到仓库**（.gitignore 已排除 xlsx/xls/csv/json）。
-- 交付前在 Chrome 里用 file:// 打开实测一次。
+- 交付前在 Chrome 里用本地 http 服务器打开实测一次（模拟 GitHub Pages）。

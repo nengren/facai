@@ -6,24 +6,21 @@
 
 ## 怎么打开
 
-1. 用 GitHub Desktop 把本仓库 clone 到电脑上一个**固定的文件夹**（以后不要挪动这个文件夹）。
-2. 用 Chrome 打开文件夹里的 `ops_review.html`，加到浏览器书签。
-3. `ops_review.html` 和 `xlsx.full.min.js` 必须在同一个文件夹，工具完全离线可用。
+网址：**https://nengren.github.io/facai/** （加到 Chrome 书签）
 
-> 浏览器是按"文件所在位置"保存数据的：文件夹不挪、文件名不改，数据就一直在。
+- 工具放在 GitHub Pages 上，`ops_review.html` 和 `xlsx.full.min.js` 一起发布，不依赖其他外部网站。
+- 业务数据存在你打开它的那个浏览器里，换电脑/换浏览器要用"⑦ 数据管理"的备份恢复。
+- 网上公开的只有代码，没有任何业务数据。
 
 ## 怎么更新
 
-1. Claude 改好代码后会开一个 Pull Request（PR），里面写清楚改了什么、哪些没动、有没有动数据结构。
-2. 你在 GitHub 网页上看一下，点 **Merge pull request**。
-3. 在 GitHub Desktop 里点 **Fetch origin → Pull origin**。
-4. 刷新浏览器里的工具页面，右上角会显示新版本号。
+1. Claude 每次改动单独开一个 Pull Request（PR），写清楚改了什么、哪些没动、有没有动数据结构。
+2. 你在 GitHub 网页上点 **Merge pull request**。
+3. 等约 1 分钟，刷新工具页面，右上角显示新版本号就是更新好了。
 
 ## 怎么退回旧版本
 
-- **GitHub Desktop**：在 History 里找到出问题的那次合并，右键 → **Revert changes in commit**，再点 **Push origin**。
-- 或者在 GitHub 网页上打开那个 PR，点 **Revert**，再合并生成的 PR，然后在 GitHub Desktop 里 Pull。
-
+在 GitHub 网页上打开出问题的那个 PR，点 **Revert**，再合并自动生成的 PR，约 1 分钟后刷新页面即可。
 退回只换代码，不动数据。工具保证旧版本也能打开新版本用过的数据。
 
 ## 数据安全规则（每个版本都遵守）
@@ -38,6 +35,7 @@
 
 | 文件 | 说明 |
 |---|---|
+| `index.html` | 打开网址根目录时自动跳到工具页面 |
 | `ops_review.html` | 工具本体 |
 | `xlsx.full.min.js` | 读取 Excel 的组件（SheetJS 0.18.5，Apache-2.0 许可） |
 | `CHANGELOG.md` | 每个版本改了什么 |
