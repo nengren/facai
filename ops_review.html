@@ -113,6 +113,11 @@
     <div id="importLog"></div>
   </div>
   <div class="card">
+    <h2>数据覆盖范围</h2>
+    <p class="hint">每个店的数据从哪天到哪天。重复导出、重复导入没关系,同一订单会自动覆盖,不会算两遍。</p>
+    <div id="coverOut"></div>
+  </div>
+  <div class="card">
     <h2>已导入的 Income 文件</h2>
     <p class="hint">每份 Income 都会和 TikTok 报告页的"结算总金额"核对,对得上才说明数据读全了。</p>
     <div class="tbl"><table id="incomeFileTable"><thead><tr><th>导入时间</th><th>文件</th><th>店铺(自动识别)</th><th>结算期间</th><th class="num">订单数</th><th class="num">匹配马帮</th><th class="num">没匹配</th><th>和报告页核对</th></tr></thead><tbody></tbody></table></div>
@@ -280,7 +285,7 @@ function shortShop(s) { return s === ALL ? '全部TikTok店铺' : s; }
 // =====================================================================
 // 数据库 (IndexedDB) — 独立库名, 不碰旧工具的数据
 // =====================================================================
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const DB_NAME = 'TikTokOpsReview';
 // 数据结构定义 —— 规则: 只加不删、不改名。新版本只在这里追加表/索引, 并把 DB_VER 加 1。
 const DB_VER = 1;
@@ -1165,7 +1170,7 @@ async function purgeOld() {
   for (const m of months) for (const s of [ALL, ...shops]) { const R = await computePeriod(s, m + '-01', monthEnd(m)); await saveSnapshot('month', m, s, R, buildLeaks(R)); }
   let t = tx(['income'], 'readwrite'); oldInc.forEach(r => t.objectStore('income').delete(r.uniqueKey)); await doneP(t);
   t = tx(['mabang'], 'readwrite'); oldMb.forEach(r => t.objectStore('mabang').delete(r.key)); await doneP(t);
-  incomeIdCache = null;
+  incomeIdCache = null; renderIncomeFiles();
   $('purgeMsg').innerHTML = `<div class="msg good">✅ 已为 ${months.length} 个月保存快照,并清理 Income ${oldInc.length} 行、马帮 ${oldMb.length} 行</div>`;
   renderStorage();
 }
@@ -1187,7 +1192,40 @@ async function refreshSelectors() {
   fill('wdFilterShop', [['', '全部店铺'], ...allShops.map(s => [s, s])]);
   if (!$('uStart').value && weeks.length) { $('uStart').value = weeks[0]; $('uEnd').value = addDays(weeks[0], 6); }
 }
+// 每个店的马帮(发货日)、Income(结算日)覆盖范围, 以及该补导哪一段。只读, 不改数据
+async function renderCoverage() {
+  const byShop = {}; const g = s => byShop[s] = byShop[s] || { mbIds: new Set(), mbDays: new Set(), incIds: new Set(), incDays: new Set(), sales: {} };
+  const [mb, inc, tk] = await Promise.all([getAll('mabang'), getAll('income'), tiktokShops()]);
+  const mbAll = new Set();
+  mb.forEach(r => { mbAll.add(r.orderId); const o = g(r.shop); o.mbIds.add(r.orderId); if (r.shipDate) o.mbDays.add(r.shipDate); });
+  inc.forEach(r => {
+    const o = g(r.shop); if (r.settled) o.incDays.add(r.settled); if (!r.isOrder || !r.orderId) return;
+    o.incIds.add(r.orderId);
+    const x = o.sales[r.orderId] = o.sales[r.orderId] || { sub: 0, refund: 0, settle: 0, created: '' };
+    x.sub += r.subAfter; x.refund += r.refundAfter; x.settle += r.settlement;
+    if (r.created && (!x.created || r.created < x.created)) x.created = r.created;
+  });
+  const now = today(), LAG = 7;
+  const span = d => d.length ? `${d[0]} ~ <b>${d[d.length - 1]}</b>` : '<span class="bad">没有数据</span>';
+  const lagTxt = d => { if (!d.length) return ''; const n = daysBetween(d[d.length - 1], now); return `<div class="${n > LAG ? 'bad' : 'hint'}">最后一天距今 ${n} 天</div>`; };
+  const rows = Object.keys(byShop).filter(Boolean).sort((a, b) => tk.includes(b) - tk.includes(a) || a.localeCompare(b)).map(s => {   // 有 Income 的店排前面
+    const o = byShop[s], md = [...o.mbDays].sort(), id = [...o.incDays].sort(), todo = [];
+    if (!md.length) todo.push('导入这个店的马帮订单');
+    else {
+      // Income 有成交、马帮找不到、而且下单早于马帮最早发货日 → 马帮导得不够早 (已取消的单不算, 口径同"④ 匹配不上的订单")
+      const early = Object.entries(o.sales).filter(([k, x]) => x.sub > 0 && !mbAll.has(k) && x.created && x.created < md[0] && !(Math.abs(x.settle) < 0.005 && -x.refund >= x.sub * 0.9)).map(([, x]) => x.created).sort();
+      if (early.length) todo.push(`马帮往前补: 发货时间 <b>${early[0]} ~ ${md[0]}</b>(有 ${early.length} 单 Income 对不上)`);
+      if (daysBetween(md[md.length - 1], now) > LAG) todo.push(`马帮往后补: 发货时间 <b>${md[md.length - 1]} ~ ${now}</b>`);
+    }
+    if (!id.length) todo.push('还没导过 Income(不是 TikTok 店可忽略)');
+    else if (daysBetween(id[id.length - 1], now) > LAG) todo.push(`Income 往后补: 结算日 <b>${id[id.length - 1]} ~ ${now}</b>`);
+    return `<tr><td><b>${esc(s)}</b></td><td>${span(md)}${lagTxt(md)}</td><td class="num">${o.mbIds.size}</td><td>${span(id)}${lagTxt(id)}</td><td class="num">${o.incIds.size}</td><td>${todo.length ? todo.map(t => `<div class="warn">${t}</div>`).join('') : '<span class="ok">✔ 不用补</span>'}</td></tr>`;
+  });
+  $('coverOut').innerHTML = rows.length ? `<div class="tbl"><table><thead><tr><th>店铺</th><th>马帮订单(发货日)</th><th class="num">马帮订单数</th><th>Income(结算日)</th><th class="num">Income订单数</th><th>该补导什么</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+    <p class="hint">最后一天距今超过 ${LAG} 天就提醒补导;如果那几天这个店本来就没单,可以忽略。</p>` : '<div class="hint">还没有数据</div>';
+}
 async function renderIncomeFiles() {
+  renderCoverage().catch(e => { console.error(e); $('coverOut').innerHTML = '<div class="msg err">覆盖范围计算失败: ' + esc(e.message) + '</div>'; });
   const files = (await getAll('incomeFiles')).sort((a, b) => b.importedAt.localeCompare(a.importedAt));
   $('incomeFileTable').querySelector('tbody').innerHTML = files.map(f => `<tr><td>${f.importedAt.slice(0, 16).replace('T', ' ')}</td><td>${esc(f.fileName)}</td><td><b>${esc(f.shop)}</b></td><td>${esc(f.period)}</td><td class="num">${f.orders}</td><td class="num ok">${f.matched}</td><td class="num ${f.unmatched ? 'warn' : ''}">${f.unmatched}</td><td>${f.check === 'ok' ? '<span class="ok">✔ 一致</span>' : f.check === 'bad' ? '<span class="bad">✘ 报告页 ' + peso(f.reportTotal) + ' / 明细 ' + peso(f.detailTotal) + '</span>' : '<span class="muted">无报告页</span>'}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">还没有导入</td></tr>';
 }
