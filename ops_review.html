@@ -99,6 +99,7 @@
   <button data-p="cost">⑤ SKU成本</button>
   <button data-p="withdraw">⑥ 提款记录</button>
   <button data-p="data">⑦ 数据管理</button>
+  <button data-p="host">⑧ 主播工资·代发费</button>
 </nav>
 <main>
 
@@ -142,7 +143,7 @@
 <section class="page" id="p-month">
   <div class="card">
     <h2>月总览</h2>
-    <p class="hint">钱从成交额一路扣到净利润,每一步都看得到。按结算日期统计,和 TikTok 结算/提款口径一致。</p>
+    <p class="hint">钱从成交额一路扣到纯利润,每一步都看得到。按结算日期统计,和 TikTok 结算/提款口径一致。</p>
     <div class="row">
       <label>店铺</label><select id="mShop"></select>
       <label>月份</label><select id="mMonth"></select>
@@ -237,7 +238,38 @@
   <div class="card">
     <h2>历史快照</h2>
     <p class="hint">每次生成周复盘/月总览都会自动存一份汇总,明细清理后也还在。</p>
-    <div class="tbl"><table id="snapTable"><thead><tr><th>类型</th><th>期间</th><th>店铺</th><th class="num">订单</th><th class="num">结算到账</th><th class="num">净利润</th><th>前3大漏洞</th><th>保存时间</th></tr></thead><tbody></tbody></table></div>
+    <div class="tbl"><table id="snapTable"><thead><tr><th>类型</th><th>期间</th><th>店铺</th><th class="num">订单</th><th class="num">结算到账</th><th class="num">毛利</th><th>前3大漏洞</th><th>保存时间</th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<!-- ⑧ 主播工资 · 代发费 -->
+<section class="page" id="p-host">
+  <div class="card">
+    <h2>主播工资和奖励(每月填一次)</h2>
+    <p class="hint">记在主播<b>固定的那个店</b>,临时代班不用拆;同一个月代班满 5 天,再把"月工资 ÷ 26 × 代班天数"挪到被代班的店。因代班多付的钱,记在被代班的店。<br>
+      剪视频的钱算进"奖励"。<b>没有主播的店填 0</b>;空着 = 还没填,这个月就不会显示纯利润。</p>
+    <div class="row">
+      <label>月份</label><input type="month" id="hMonth" onchange="renderHost()">
+      <button class="btn gray" onclick="copyLastWage()">带入上个月的工资</button>
+      <button class="btn" onclick="saveHost()">保存</button>
+    </div>
+    <div id="hostMsg"></div>
+    <div class="tbl"><table id="hostTable"><thead><tr><th>店铺</th><th>主播工资 ₱</th><th>主播奖励 ₱</th><th class="num">合计</th></tr></thead><tbody></tbody></table></div>
+    <div id="hostStatus" class="hint"></div>
+  </div>
+  <div class="card">
+    <h2>代发费率</h2>
+    <p class="hint">填一次就行,之后每单自动算。按<b>整单</b>收一次: 基础价 + 超出件数加价。一单里有几种价格的货,按最高的算。没发货的单不收。<br>
+      费率有历史: 按订单<b>发货日期</b>取当时的费率,涨价不影响老订单。第一次填的费率适用于所有历史订单。</p>
+    <div class="row"><label>默认每单 ₱</label><input type="number" step="0.01" min="0" id="fBase" style="width:110px" oninput="feePreview()"><span class="hint">(没匹配到下面前缀的 SKU 都按这个价)</span></div>
+    <div id="fPrefix"></div>
+    <div class="row"><button class="btn small gray" onclick="addFeePrefix()">+ 加一条前缀价格</button></div>
+    <div class="row"><label>整单超过</label><input type="number" step="1" min="0" id="fThreshold" style="width:80px" oninput="feePreview()"> 件,每多 1 件加 ₱<input type="number" step="0.01" min="0" id="fExtra" style="width:90px" oninput="feePreview()">
+      <label>退货处理费 ₱</label><input type="number" step="0.01" min="0" id="fReturn" style="width:90px"><span class="hint">/单(马帮退货状态"处理完毕"才收)</span></div>
+    <div class="row"><span id="fFromBox"><label>从哪天发货的订单开始用这个费率</label><input type="date" id="fFrom"></span><button class="btn" onclick="saveFee()">保存费率</button></div>
+    <div id="fPreview" class="hint"></div>
+    <div id="feeMsg"></div>
+    <div class="tbl"><table id="feeTable"><thead><tr><th>生效日期(发货日)</th><th>费率</th><th></th></tr></thead><tbody></tbody></table></div>
   </div>
 </section>
 
@@ -285,7 +317,7 @@ function shortShop(s) { return s === ALL ? '全部TikTok店铺' : s; }
 // =====================================================================
 // 数据库 (IndexedDB) — 独立库名, 不碰旧工具的数据
 // =====================================================================
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 const DB_NAME = 'TikTokOpsReview';
 // 数据结构定义 —— 规则: 只加不删、不改名。新版本只在这里追加表/索引, 并把 DB_VER 加 1。
 const DB_VER = 1;
@@ -630,6 +662,39 @@ function exportCost() {
 // =====================================================================
 let incomeIdCache = null;
 async function allIncomeOrderIds() { if (!incomeIdCache) incomeIdCache = await indexKeySet('income', 'orderId'); return incomeIdCache; }
+
+// ---- 代发费(费率存在 meta: 键 'fee|生效日期') 和 主播工资(键 'host|月份|店铺')。都用现有 meta 表, 不改数据结构 ----
+let feeRules = [];   // 按生效日期升序
+const RET_DONE = /处理完毕|完成|completed|done/i;
+function getMetaPrefix(pre) { return reqP(tx(['meta']).objectStore('meta').getAll(IDBKeyRange.bound(pre, pre + '\uffff'))); }
+async function loadFees() { feeRules = (await getMetaPrefix('fee|')).map(r => ({ ...r.v, from: r.k.slice(4) })).sort((a, b) => a.from.localeCompare(b.from)); }
+function feeRuleAt(day) { let v = feeRules[0] || null; for (const r of feeRules) { if (r.from <= day) v = r; else break; } return v; }
+function skuFee(rule, sku) {   // 最长前缀优先, 不分大小写; 都没匹配到用默认价
+  const k = String(sku).toLowerCase(); let best = null;
+  rule.prefixes.forEach(x => { if (k.startsWith(x.p.toLowerCase()) && (!best || x.p.length > best.p.length)) best = x; });
+  return best ? best.price : rule.base;
+}
+function feeByRule(rule, lines) {   // 每单收一次: 最高的基础价 + 超出件数加价
+  const qty = lines.reduce((s, l) => s + l.qty, 0);
+  return Math.max(...lines.map(l => skuFee(rule, l.sku))) + Math.max(0, qty - rule.threshold) * rule.extra;
+}
+function orderFee(lines) {   // 一个订单的代发费; 没发货的不收
+  const day = lines.length ? (lines.find(l => l.shipDate) || {}).shipDate : ''; const rule = day ? feeRuleAt(day) : null;
+  if (!rule) return { ship: 0, ret: 0 };
+  return { ship: feeByRule(rule, lines), ret: lines.some(l => l.retNo && RET_DONE.test(l.retStatus)) ? rule.returnFee : 0 };
+}
+async function loadHostCosts() {   // 一次读出, 返回 (店铺, 月份) → { wage, bonus, total, missing: 没填的店 }
+  const rec = {}; (await getMetaPrefix('host|')).forEach(r => rec[r.k.slice(5)] = r.v);
+  const files = await getAll('incomeFiles');
+  return (shop, m) => {
+    const need = new Set(files.filter(f => f.settledMin && f.settledMin <= monthEnd(m) && f.settledMax >= m + '-01').map(f => f.shop));   // 这个月有 Income 的店
+    if (shop === ALL) Object.keys(rec).forEach(k => { if (k.startsWith(m + '|')) need.add(k.slice(8)); });
+    const shops = shop === ALL ? [...need].sort() : [shop];
+    const H = { wage: 0, bonus: 0, total: 0, missing: [] };
+    shops.forEach(s => { const v = rec[m + '|' + s]; if (!v) { H.missing.push(s); return; } H.wage += v.wage; H.bonus += v.bonus; });
+    H.total = H.wage + H.bonus; return H;
+  };
+}
 async function tiktokShops() {   // 有 Income 数据的店铺
   const files = await getAll('incomeFiles'); return [...new Set(files.map(f => f.shop))].sort();
 }
@@ -675,7 +740,7 @@ async function computePeriod(shop, start, end, opts = {}) {
   let saleOrders = 0, saleSub = 0;
   orders.forEach(o => {
     const lines = mbBy[o.orderId];
-    o.matched = !!lines; o.lines = lines || []; o.cost = 0; o.costCounted = false;
+    o.matched = !!lines; o.lines = lines || []; o.cost = 0; o.fee = 0; o.feeRet = 0; o.costCounted = false;
     const fullRefund = o.sub > 0 && -o.refund >= o.sub * 0.9;
     if (!lines) {
       if (o.saleRow) {
@@ -698,6 +763,7 @@ async function computePeriod(shop, start, end, opts = {}) {
         o.goodsCost = lines.reduce((s, l) => s + l._cost, 0);
         o.cost = goodsBack ? 0 : o.goodsCost;
         o.goodsBack = goodsBack;
+        const fee = orderFee(lines); o.feeRet = fee.ret; o.fee = fee.ship + fee.ret;   // 货退回来了代发费也照收
         o.refundType = !fullRefund ? (o.refund < 0 ? 'partial' : '') : (goodsBack ? 'returned' : (o.ret ? 'returnPending' : 'refundOnly'));
       }
     }
@@ -710,14 +776,17 @@ async function computePeriod(shop, start, end, opts = {}) {
   const adPerOrder = saleOrders ? adTotal / saleOrders : 0;
   orders.forEach(o => {
     o.alloc = o.saleRow ? adPerOrder + (saleSub ? otherFee * Math.max(o.sub, 0) / saleSub : 0) : 0;
-    o.net = o.settle + o.alloc - o.cost;
+    o.net = o.settle + o.alloc - o.cost - o.fee;
   });
   const costTotal = [...orders.values()].reduce((s, o) => s + o.cost, 0);
+  const feeTotal = [...orders.values()].reduce((s, o) => s + o.fee, 0), feeRetTotal = [...orders.values()].reduce((s, o) => s + o.feeRet, 0);
   const unmatchedSettle = [...unmatched.outOfRange, ...unmatched.notFound].reduce((s, o) => s + o.settle, 0);
-  // 估算: 没匹配上的订单按已匹配订单的"成本/净成交"比例估成本(只用于提示, 不进正式净利润)
+  // 估算: 没匹配上的订单按已匹配订单的"成本/净成交"比例估成本, 代发费按平均每单估(只用于提示, 不进正式毛利)
   let mSub = 0, mCost = 0; orders.forEach(o => { if (o.costCounted && !o.goodsBack) { mSub += Math.max(o.sub + o.refund, 0); mCost += o.cost; } });
   const costRate = mSub ? mCost / mSub : 0;
-  const estUnmatchedCost = [...unmatched.outOfRange, ...unmatched.notFound].reduce((s, o) => s + Math.max(o.sub + o.refund, 0), 0) * costRate;
+  const estUnmatchedGoods = [...unmatched.outOfRange, ...unmatched.notFound].reduce((s, o) => s + Math.max(o.sub + o.refund, 0), 0) * costRate;
+  const feeOrders = [...orders.values()].filter(o => o.costCounted).length;
+  const estUnmatchedCost = estUnmatchedGoods + (feeOrders ? feeTotal / feeOrders : 0) * (unmatched.outOfRange.length + unmatched.notFound.length);
 
   // --- 4. SKU 维度(订单净利按成本占比分到SKU) ---
   const skus = {};
@@ -759,7 +828,7 @@ async function computePeriod(shop, start, end, opts = {}) {
     });
   }
 
-  return { shop, start, end, wf, mbCover, costRate, estUnmatchedCost, orders: [...orders.values()], saleOrders, adPerOrder, costTotal, net: wf.cash - costTotal, unmatched, unmatchedSettle, missingCost, skus: Object.values(skus), pending, overdue, unknown, overdueDays, dataDate };
+  return { shop, start, end, wf, mbCover, costRate, estUnmatchedCost, orders: [...orders.values()], saleOrders, adPerOrder, costTotal, feeTotal, feeRetTotal, net: wf.cash - costTotal - feeTotal, unmatched, unmatchedSettle, missingCost, skus: Object.values(skus), pending, overdue, unknown, overdueDays, dataDate };
 }
 
 // =====================================================================
@@ -774,9 +843,9 @@ function buildLeaks(R) {
   if (loss.length) {
     const byB = BUCKETS.map(([lo, hi, n]) => { const a = sold.filter(o => notRet(o) && o.sub >= lo && o.sub < hi); const l = a.filter(o => o.net < 0); return { n, all: a.length, loss: l.length, net: a.reduce((s, o) => s + o.net, 0), lossAmt: l.reduce((s, o) => s + o.net, 0) }; });
     const worst = byB.filter(b => b.loss).sort((a, b) => a.lossAmt - b.lossAmt)[0];
-    L.push({ key: 'lossOrders', title: `亏钱的订单 ${loss.length} 单(已分摊广告费 ${peso(-R.adPerOrder)}/单)`, impact: -loss.reduce((s, o) => s + o.net, 0),
+    L.push({ key: 'lossOrders', title: `亏钱的订单 ${loss.length} 单(已扣代发费、分摊广告费 ${peso(-R.adPerOrder)}/单)`, impact: -loss.reduce((s, o) => s + o.net, 0),
       action: worst ? `亏得最多的是 <b>${worst.n}</b> 的小单(${worst.loss}/${worst.all} 单亏钱)。可考虑: 设最低起购量、做"满X件优惠"拉客单,或给小单调价。` : '',
-      detail: `<table><tr><th>订单金额</th><th class="num">订单数</th><th class="num">其中亏钱</th><th class="num">这档净利合计</th><th class="num">亏钱单合计</th></tr>${byB.map(b => `<tr><td>${b.n}</td><td class="num">${b.all}</td><td class="num">${b.loss}</td><td class="num ${cls(b.net)}">${peso(b.net)}</td><td class="num neg">${peso(b.lossAmt)}</td></tr>`).join('')}</table><div class="row">${copyBtn(loss.map(o => o.orderId), '亏钱单')}</div>` });
+      detail: `<table><tr><th>订单金额</th><th class="num">订单数</th><th class="num">其中亏钱</th><th class="num">这档毛利合计</th><th class="num">亏钱单合计</th></tr>${byB.map(b => `<tr><td>${b.n}</td><td class="num">${b.all}</td><td class="num">${b.loss}</td><td class="num ${cls(b.net)}">${peso(b.net)}</td><td class="num neg">${peso(b.lossAmt)}</td></tr>`).join('')}</table><div class="row">${copyBtn(loss.map(o => o.orderId), '亏钱单')}</div>` });
   }
   // 2 退款但货没退回
   const ro = sold.filter(o => o.refundType === 'refundOnly');
@@ -796,7 +865,7 @@ function buildLeaks(R) {
   const ls = R.skus.filter(s => s.net < 0).sort((a, b) => a.net - b.net);
   if (ls.length) L.push({ key: 'lossSku', title: `整体亏钱的SKU ${ls.length} 个`, impact: -ls.reduce((s, x) => s + x.net, 0),
     action: `最亏的是 <b>${esc(ls[0].sku)}</b>(${peso(ls[0].net)})。逐个看: 涨价、换便宜供应商,或下架。`,
-    detail: simpleTable(ls.slice(0, 30), [['sku', 'SKU'], ['orders', '订单'], ['qty', '数量'], ['sub', '成交额', 1], ['cost', '货品成本', 1], ['net', '净利(含分摊)', 1], ['lossOrders', '亏钱单'], ['refundOrders', '退款单']]) });
+    detail: simpleTable(ls.slice(0, 30), [['sku', 'SKU'], ['orders', '订单'], ['qty', '数量'], ['sub', '成交额', 1], ['cost', '货品成本', 1], ['net', '毛利(含分摊)', 1], ['lossOrders', '亏钱单'], ['refundOrders', '退款单']]) });
   // 6 佣金把订单吃成亏损
   const cl = sold.filter(o => o.comm < 0 && o.net < 0);
   if (cl.length) L.push({ key: 'commLoss', title: `有佣金且亏钱的订单 ${cl.length} 单`, impact: -cl.reduce((s, o) => s + o.comm, 0),
@@ -811,7 +880,7 @@ function buildLeaks(R) {
   return L;
 }
 const B_COLS = [['orderId', '订单号'], ['shop', '店铺'], ['shipDate', '发货日'], ['ageToday', '距今天数'], ['cutoff', 'Income截至'], ['waitDays', '截至时已等天数'], ['skus', 'SKU'], ['cost', '货品成本', 1]];
-const COLDEF = { orderId: ['订单号'], shipDate: ['发货日'], sub: ['成交额', 1], refund: ['退款', 1], cost: ['货品成本', 1], comm: ['佣金', 1], net: ['净利(含分摊)', 1], sellerShip: ['商家运费', 1], ret: ['退货单'], weight: ['预估/计费重量'] };
+const COLDEF = { orderId: ['订单号'], shipDate: ['发货日'], sub: ['成交额', 1], refund: ['退款', 1], cost: ['货品成本', 1], comm: ['佣金', 1], net: ['毛利(含分摊)', 1], sellerShip: ['商家运费', 1], ret: ['退货单'], weight: ['预估/计费重量'] };
 function orderTable(list, cols) {
   const val = (o, c) => c === 'ret' ? (o.ret ? o.ret.retNo + '(' + (o.ret.retStatus || '无状态') + ')' : '') : c === 'weight' ? (o.estW + ' / ' + o.chW) : o[c];
   return simpleTable(list.slice(0, 200).map(o => { const x = {}; cols.forEach(c => x[c] = val(o, c)); return x; }), cols.map(c => [c, COLDEF[c][0], COLDEF[c][1]])) + (list.length > 200 ? `<div class="hint">只显示前200单,复制按钮包含全部 ${list.length} 单</div>` : '');
@@ -912,7 +981,7 @@ async function orderCard(id, lines, rows, cutoff, cover) {
     else why = `发货 ${age} 天,正常在途。`;
     return head(v, v === '超期未结算' ? 'bad' : 'warn') + mbHtml + `<h4>TikTok 结算</h4><div class="hint">${why}</div></div>`;
   }
-  // 有结算: 算净利润(口径同周复盘)
+  // 有结算: 算毛利(口径同周复盘)
   const sub = S('subAfter'), refund = S('refundAfter'), settle = S('settlement');
   const fullRefund = sub > 0 && -refund >= sub * 0.9;
   const goodsBack = fullRefund && ret && /处理完毕|完成|completed|done/i.test(ret.retStatus);
@@ -921,13 +990,14 @@ async function orderCard(id, lines, rows, cutoff, cover) {
   let alloc = 0, allocNote = '没有成交记录,不分摊';
   if (saleRow) { const wk = weekStart(saleRow.settled); const a = await weekAlloc(shop, wk); const mySub = Math.max(a.sub[id] || 0, 0);
     alloc = a.adPer + (a.saleSub ? a.other * mySub / a.saleSub : 0); allocNote = `按成交所在周 ${wk} 分摊: 广告 ${peso(-a.adPer)}/单 + 税等按成交额比例`; }
-  const net = settle + alloc - cost;
+  const fee = saleRow && lines.length ? orderFee(lines) : { ship: 0, ret: 0 };
+  const net = settle + alloc - cost - fee.ship - fee.ret;
   let verdict, vc;
   if (!lines.length) { verdict = Math.abs(settle) < 0.005 && fullRefund ? '未发货就退款(不影响利润)' : '马帮找不到(缺成本)'; vc = 'warn'; }
   else if (fullRefund) { verdict = goodsBack ? '已退款,货已退回' : (ret ? '已退款,退货还没入库' : '已退款,货没退回'); vc = goodsBack ? 'warn' : 'bad'; }
   else if (net < 0) { verdict = '亏钱单 ' + peso(net); vc = 'bad'; }
   else { verdict = '赚 ' + peso(net); vc = 'ok'; }
-  const formula = `<h4>净利润怎么算的</h4><div class="formula">结算合计 ${peso(settle)} − 货品成本 ${peso(cost)}${goodsBack ? '(货已退回,不算)' : ''} ${alloc < 0 ? '−' : '+'} 分摊费用 ${peso(Math.abs(alloc))} = <b class="${cls(net)}">${peso(net)}</b><div class="hint">${allocNote}${missing.length ? ' · <span class="bad">有SKU缺成本,利润偏高</span>' : ''}${!lines.length ? ' · <span class="bad">马帮没有这单,成本按0算</span>' : ''}</div></div>`;
+  const formula = `<h4>毛利怎么算的</h4><div class="formula">结算合计 ${peso(settle)} − 货品成本 ${peso(cost)}${goodsBack ? '(货已退回,不算)' : ''} − 代发费 ${peso(fee.ship)}${fee.ret ? ' − 退货处理费 ' + peso(fee.ret) : ''} ${alloc < 0 ? '−' : '+'} 分摊费用 ${peso(Math.abs(alloc))} = <b class="${cls(net)}">${peso(net)}</b><div class="hint">${allocNote}${feeRules.length ? '' : ' · <span class="bad">还没填代发费率</span>'}${missing.length ? ' · <span class="bad">有SKU缺成本,利润偏高</span>' : ''}${!lines.length ? ' · <span class="bad">马帮没有这单,成本按0算</span>' : ''}</div></div>`;
   return head(verdict, vc) + mbHtml + incHtml + formula + '</div>';
 }
 function openDrawer(html, n, ids) {
@@ -946,17 +1016,20 @@ function qualityBlock(R) {
   const ms = Object.keys(R.missingCost);
   const um = [...R.unmatched.outOfRange, ...R.unmatched.notFound];
   const items = [];
+  if (!feeRules.length) items.push('<span class="bad">⚠️ 还没填代发费率</span>,代发费按 0 算了,利润会<b>偏高</b>。去"⑧ 主播工资·代发费"填一次。');
   if (ms.length) items.push(`<span class="bad">⚠️ ${ms.length} 个SKU没有成本</span>,这些货按0成本算了,利润会<b>偏高</b>。去"⑤ SKU成本"补上。 ${copyBtn(ms, '缺成本的', 'SKU')}<div class="hint">${ms.slice(0, 20).map(esc).join(' · ')}${ms.length > 20 ? ' …' : ''}</div>`);
-  if (um.length) items.push(`<span class="warn">⚠️ ${um.length} 个订单在马帮里找不到</span>(结算 ${peso(R.unmatchedSettle)} 没扣成本,利润<b>偏高</b>)。到"④ 匹配不上的订单"查看。<br>
-    <span class="hint">按已匹配订单的成本率 ${(R.costRate * 100).toFixed(1)}% 估算,这部分货品成本约 <b>${peso(R.estUnmatchedCost, 0)}</b>,扣掉后净利润约 <b>${peso(R.net - R.estUnmatchedCost, 0)}</b>(估算值,补导马帮数据后会变成准确数)。</span>`);
+  if (um.length) items.push(`<span class="warn">⚠️ ${um.length} 个订单在马帮里找不到</span>(结算 ${peso(R.unmatchedSettle)} 没扣成本和代发费,利润<b>偏高</b>)。到"④ 匹配不上的订单"查看。<br>
+    <span class="hint">按已匹配订单的成本率 ${(R.costRate * 100).toFixed(1)}% 和平均代发费估算,这部分成本约 <b>${peso(R.estUnmatchedCost, 0)}</b>,扣掉后毛利约 <b>${peso(R.net - R.estUnmatchedCost, 0)}</b>(估算值,补导马帮数据后会变成准确数)。</span>`);
   if (R.unknown && R.unknown.length) {
     const sh = [...new Set(R.unknown.map(o => o.shop))].map(s => esc(s) + ' 截至 ' + (R.dataDate[s] || '-')).join(' · ');
     items.push(`<span class="warn">⚠️ ${R.unknown.length} 单发货已超过 ${R.overdueDays} 天,但 Income 没导到那么新</span>,没法判断钱有没有到。补导最新的 Income 就能判断。<span class="hint">(${sh})</span>`);
   }
-  if (!items.length) return `<div class="msg good">✔ 数据完整: 所有订单都匹配上了马帮,所有SKU都有成本。</div>`;
+  if (!items.length) return `<div class="msg good">✔ 数据完整: 所有订单都匹配上了马帮,所有SKU都有成本,代发费率已填。</div>`;
   return `<div class="msg warnbg"><b>数据完整性(先看这里,影响结论准不准)</b><br>${items.join('<br>')}</div>`;
 }
-function waterfallTable(R) {
+function pureReady(H) { return feeRules.length > 0 && !H.missing.length; }   // 代发费率和主播工资都填了才叫纯利润
+function pureWhy(H) { return [feeRules.length ? '' : '没填代发费率', H.missing.length ? '没填主播工资: ' + H.missing.map(esc).join('、') : ''].filter(Boolean).join('; '); }
+function waterfallTable(R, H) {   // H = 主播工资(只有月总览传)
   const w = R.wf; const rows = [];
   const line = (n, v, c = '', note = '') => rows.push(`<tr class="${c}"><td>${n}${note ? ' <span class="hint">' + note + '</span>' : ''}</td><td class="num ${cls(v)}">${peso(v)}</td><td class="num muted">${w.subAfter ? pct(v, w.subAfter) : ''}</td></tr>`);
   line('成交额(商家折扣后)', w.subAfter);
@@ -972,7 +1045,14 @@ function waterfallTable(R) {
   Object.entries(w.shopFees).forEach(([k, v]) => line('− ' + k, v, '', '不属于单个订单'));
   line('= 实际到账(结算总额)', w.cash, 'sum');
   line('− 货品成本', -R.costTotal, '', '按发货日当时的成本; 退货已入库的不算');
-  line('= 净利润', R.net, 'sum final');
+  line('− 代发费', -(R.feeTotal - R.feeRetTotal), '', feeRules.length ? '含房租、包材' : '还没填费率,按 0 算');
+  if (R.feeRetTotal) line('− 退货处理费', -R.feeRetTotal);
+  line('= 毛利', R.net, H ? 'sum' : 'sum final');
+  if (H) {
+    line('− 主播工资', -H.wage); line('− 主播奖励', -H.bonus);
+    if (pureReady(H)) line('= 纯利润', R.net - H.total, 'sum final');
+    else rows.push(`<tr class="sum final"><td>= 纯利润 <span class="hint">${pureWhy(H)}</span></td><td class="num warn">未填齐</td><td></td></tr>`);
+  }
   return `<table class="wf"><tr><th>项目</th><th class="num">金额</th><th class="num">占成交额</th></tr>${rows.join('')}</table>`;
 }
 async function renderWeek() {
@@ -988,19 +1068,23 @@ async function renderWeek() {
         <div class="kpi"><div class="l">本周结算订单</div><div class="v">${R.saleOrders}</div></div>
         <div class="kpi"><div class="l">成交额</div><div class="v">${peso(R.wf.subAfter, 0)}</div></div>
         <div class="kpi"><div class="l">实际到账</div><div class="v">${peso(R.wf.cash, 0)}</div></div>
-        <div class="kpi big"><div class="l">净利润${R.estUnmatchedCost > 0.5 ? ' <span class="warn">(偏高,见上方)</span>' : ''}</div><div class="v ${cls(R.net)}">${peso(R.net, 0)}</div>${R.estUnmatchedCost > 0.5 ? `<div class="hint">估算约 ${peso(R.net - R.estUnmatchedCost, 0)}</div>` : ''}</div>
+        <div class="kpi big"><div class="l">毛利${R.estUnmatchedCost > 0.5 ? ' <span class="warn">(偏高,见上方)</span>' : ''}</div><div class="v ${cls(R.net)}">${peso(R.net, 0)}</div>${R.estUnmatchedCost > 0.5 ? `<div class="hint">估算约 ${peso(R.net - R.estUnmatchedCost, 0)}</div>` : ''}</div>
         <div class="kpi"><div class="l">漏洞影响合计</div><div class="v neg">${peso(totalImpact, 0)}</div></div>
       </div></div>
     <div class="card"><h2>🔧 漏洞清单(按影响金额排序)</h2>
       ${leaks.length ? leaks.map((l, i) => `<div class="leak"><div class="t"><span><span class="rank">${i + 1}</span>${l.title}</span><span class="imp">影响 ${peso(l.impact)}</span></div><div class="act">👉 ${l.action}</div><details><summary>展开明细</summary>${l.detail}</details></div>`).join('') : '<div class="hint">本周没发现漏洞 👍</div>'}
     </div>
-    <div class="card"><h2>本周资金流向</h2>${waterfallTable(R)}</div>`;
+    <div class="card"><h2>本周资金流向</h2>${waterfallTable(R)}<p class="hint">周复盘只算到毛利。主播工资按月算,纯利润看"③ 月总览"。</p></div>`;
   syncSel();
   await saveSnapshot('week', wk, shop, R, leaks);
 }
 // =====================================================================
 // 页面: 月总览
 // =====================================================================
+function pureCells(net, sub, H, feeCounted) {   // 表格里的 主播 / 纯利润 / 纯利率 三格
+  if (!feeCounted || !pureReady(H)) return `<td class="num">${H.missing.length ? '<span class="warn">没填齐</span>' : peso(H.total, 0)}</td><td class="num muted">-</td><td class="num muted">-</td>`;
+  return `<td class="num">${peso(H.total, 0)}</td><td class="num ${cls(net - H.total)}"><b>${peso(net - H.total, 0)}</b></td><td class="num">${pct(net - H.total, sub)}</td>`;
+}
 async function renderMonth() {
   const shop = $('mShop').value, m = $('mMonth').value; if (!m) { $('monthOut').innerHTML = '<div class="card hint">还没有 Income 数据</div>'; return; }
   $('monthOut').innerHTML = '<div class="card hint">计算中…</div>';
@@ -1008,19 +1092,20 @@ async function renderMonth() {
   const leaks = buildLeaks(R);
   await saveSnapshot('month', m, shop, R, leaks);
   const snaps = (await getAll('snapshots')).filter(s => s.type === 'month' && s.shop === shop).sort((a, b) => a.period.localeCompare(b.period)).slice(-12);
-  const w = R.wf;
+  const w = R.wf; const hostOf = await loadHostCosts(), H = hostOf(shop, m), pure = R.net - H.total;
   // 各店铺对比(只在"全部店铺"时)
   let shopCmp = '';
   if (shop === ALL) {
     const rows = [];
     for (const s of await tiktokShops()) { const r = await computePeriod(s, m + '-01', monthEnd(m)); rows.push({ s, r }); }
-    shopCmp = `<div class="card"><h2>各店铺对比</h2><div class="tbl"><table><tr><th>店铺</th><th class="num">订单</th><th class="num">成交额</th><th class="num">退款率</th><th class="num">平台费率</th><th class="num">佣金率</th><th class="num">广告占比</th><th class="num">实际到账</th><th class="num">净利润</th><th class="num">净利率</th></tr>
+    shopCmp = `<div class="card"><h2>各店铺对比</h2><div class="tbl"><table><tr><th>店铺</th><th class="num">订单</th><th class="num">成交额</th><th class="num">退款率</th><th class="num">平台费率</th><th class="num">佣金率</th><th class="num">广告占比</th><th class="num">实际到账</th><th class="num">毛利</th><th class="num">主播</th><th class="num">纯利润</th><th class="num">纯利率</th></tr>
       ${rows.map(({ s, r }) => { const x = r.wf; const ad = Object.entries(x.shopFees).filter(([k]) => k.startsWith('广告')).reduce((t, [, v]) => t + v, 0);
-        return `<tr><td>${esc(s)}</td><td class="num">${r.saleOrders}</td><td class="num">${peso(x.subAfter, 0)}</td><td class="num">${pct(-x.refund, x.subAfter)}</td><td class="num">${pct(-x.platform, x.subAfter)}</td><td class="num">${pct(-(x.affiliate + x.shopAds + x.partner), x.subAfter)}</td><td class="num">${pct(-ad, x.subAfter)}</td><td class="num">${peso(x.cash, 0)}</td><td class="num ${cls(r.net)}">${peso(r.net, 0)}</td><td class="num">${pct(r.net, x.subAfter)}</td></tr>`; }).join('')}
+        return `<tr><td>${esc(s)}</td><td class="num">${r.saleOrders}</td><td class="num">${peso(x.subAfter, 0)}</td><td class="num">${pct(-x.refund, x.subAfter)}</td><td class="num">${pct(-x.platform, x.subAfter)}</td><td class="num">${pct(-(x.affiliate + x.shopAds + x.partner), x.subAfter)}</td><td class="num">${pct(-ad, x.subAfter)}</td><td class="num">${peso(x.cash, 0)}</td><td class="num ${cls(r.net)}">${peso(r.net, 0)}</td>${pureCells(r.net, x.subAfter, hostOf(s, m), true)}</tr>`; }).join('')}
       </table></div></div>`;
   }
-  const trend = `<div class="tbl"><table><tr><th>月份</th><th class="num">订单</th><th class="num">成交额</th><th class="num">退款率</th><th class="num">平台费率</th><th class="num">佣金率</th><th class="num">广告+税</th><th class="num">实际到账</th><th class="num">货品成本</th><th class="num">净利润</th><th class="num">净利率</th></tr>
-    ${snaps.map(s => `<tr${s.period === m ? ' style="background:#eef5ff"' : ''}><td>${s.period}</td><td class="num">${s.orders}</td><td class="num">${peso(s.sub, 0)}</td><td class="num">${pct(-s.refund, s.sub)}</td><td class="num">${pct(-s.platform, s.sub)}</td><td class="num">${pct(-s.comm, s.sub)}</td><td class="num">${peso(s.shopFee, 0)}</td><td class="num">${peso(s.cash, 0)}</td><td class="num">${peso(s.cost, 0)}</td><td class="num ${cls(s.net)}">${peso(s.net, 0)}</td><td class="num">${pct(s.net, s.sub)}</td></tr>`).join('')}</table></div>
+  const trend = `<div class="tbl"><table><tr><th>月份</th><th class="num">订单</th><th class="num">成交额</th><th class="num">退款率</th><th class="num">平台费率</th><th class="num">佣金率</th><th class="num">广告+税</th><th class="num">实际到账</th><th class="num">货品成本</th><th class="num">代发费</th><th class="num">毛利</th><th class="num">主播</th><th class="num">纯利润</th><th class="num">纯利率</th></tr>
+    ${snaps.map(s => `<tr${s.period === m ? ' style="background:#eef5ff"' : ''}><td>${s.period}</td><td class="num">${s.orders}</td><td class="num">${peso(s.sub, 0)}</td><td class="num">${pct(-s.refund, s.sub)}</td><td class="num">${pct(-s.platform, s.sub)}</td><td class="num">${pct(-s.comm, s.sub)}</td><td class="num">${peso(s.shopFee, 0)}</td><td class="num">${peso(s.cash, 0)}</td><td class="num">${peso(s.cost, 0)}</td><td class="num">${s.fee == null ? '<span class="warn">没扣</span>' : peso(s.fee, 0)}</td><td class="num ${cls(s.net)}">${peso(s.net, 0)}</td>${pureCells(s.net, s.sub, hostOf(shop, s.period), s.fee != null)}</tr>`).join('')}</table></div>
+    ${snaps.some(s => s.fee == null) ? '<p class="warn">代发费显示"没扣"的月份是旧版本算的,毛利偏高。点上面的"重算近6个月快照"更新。</p>' : ''}
     <p class="hint">费率变高要警惕: 平台费、佣金、广告悄悄涨1个点,一个月就是成交额的1%。</p>`;
   const wds = (await getAll('withdrawals')).filter(x => x.date.startsWith(m) && (shop === ALL || x.shop === shop));
   const wdSum = wds.reduce((s, x) => s + x.amount, 0);
@@ -1031,10 +1116,12 @@ async function renderMonth() {
         <div class="kpi"><div class="l">成交额</div><div class="v">${peso(w.subAfter, 0)}</div></div>
         <div class="kpi"><div class="l">实际到账</div><div class="v">${peso(w.cash, 0)}</div></div>
         <div class="kpi"><div class="l">本月提款(手动记录)</div><div class="v">${peso(wdSum, 0)}</div></div>
-        <div class="kpi big"><div class="l">净利润${R.estUnmatchedCost > 0.5 ? ' <span class="warn">(偏高,见上方)</span>' : ''}</div><div class="v ${cls(R.net)}">${peso(R.net, 0)}</div>${R.estUnmatchedCost > 0.5 ? `<div class="hint">估算约 ${peso(R.net - R.estUnmatchedCost, 0)}</div>` : ''}</div>
-        <div class="kpi"><div class="l">净利率</div><div class="v">${pct(R.net, w.subAfter)}</div></div>
+        <div class="kpi big"><div class="l">毛利${R.estUnmatchedCost > 0.5 ? ' <span class="warn">(偏高,见上方)</span>' : ''}</div><div class="v ${cls(R.net)}">${peso(R.net, 0)}</div>${R.estUnmatchedCost > 0.5 ? `<div class="hint">估算约 ${peso(R.net - R.estUnmatchedCost, 0)}</div>` : ''}</div>
+        ${pureReady(H) ? `<div class="kpi big"><div class="l">纯利润${R.estUnmatchedCost > 0.5 ? ' <span class="warn">(偏高,见上方)</span>' : ''}</div><div class="v ${cls(pure)}">${peso(pure, 0)}</div>${R.estUnmatchedCost > 0.5 ? `<div class="hint">估算约 ${peso(pure - R.estUnmatchedCost, 0)}</div>` : ''}</div>
+        <div class="kpi"><div class="l">纯利率</div><div class="v">${pct(pure, w.subAfter)}</div></div>`
+        : `<div class="kpi big"><div class="l">纯利润</div><div class="v warn">未填齐</div><div class="hint">${pureWhy(H)}。去"⑧ 主播工资·代发费"填。</div></div>`}
       </div></div>
-    <div class="grid2"><div class="card"><h2>钱去哪了</h2>${waterfallTable(R)}</div>
+    <div class="grid2"><div class="card"><h2>钱去哪了</h2>${waterfallTable(R, H)}</div>
       <div class="card"><h2>本月前5大漏洞</h2>${leaks.slice(0, 5).map((l, i) => `<div class="leak"><div class="t"><span><span class="rank">${i + 1}</span>${l.title}</span><span class="imp">${peso(l.impact, 0)}</span></div></div>`).join('') || '<div class="hint">没有</div>'}<p class="hint">明细和处理建议看"② 周复盘"。</p></div></div>
     ${shopCmp}
     <div class="card"><h2>月度趋势</h2>${trend}</div>`;
@@ -1047,7 +1134,7 @@ async function rebuildMonthSnapshots() {
 async function saveSnapshot(type, period, shop, R, leaks) {
   const w = R.wf;
   await putMany('snapshots', [{ key: type + '|' + period + '|' + shop, type, period, shop, savedAt: new Date().toISOString(),
-    orders: R.saleOrders, sub: w.subAfter, refund: w.refund, platform: w.platform, comm: w.affiliate + w.shopAds + w.partner, shopFee: w.shopFeeTotal, cash: w.cash, cost: R.costTotal, net: R.net,
+    orders: R.saleOrders, sub: w.subAfter, refund: w.refund, platform: w.platform, comm: w.affiliate + w.shopAds + w.partner, shopFee: w.shopFeeTotal, cash: w.cash, cost: R.costTotal, ...(feeRules.length ? { fee: R.feeTotal } : {}), net: R.net,
     unmatched: R.unmatched.outOfRange.length + R.unmatched.notFound.length, missingCost: Object.keys(R.missingCost).length,
     leaks: leaks.map(l => ({ title: l.title, impact: l.impact })) }]);
 }
@@ -1116,6 +1203,88 @@ async function exportWithdraw() {
 }
 
 // =====================================================================
+// 页面: 主播工资 · 代发费率
+// =====================================================================
+async function renderHost() {
+  const files = await getAll('incomeFiles');
+  if (!$('hMonth').value) { const last = files.map(f => f.settledMax).filter(Boolean).sort().pop(); $('hMonth').value = (last || today()).slice(0, 7); }
+  const m = $('hMonth').value; const rec = {}; (await getMetaPrefix('host|' + m + '|')).forEach(r => rec[r.k.slice(13)] = r.v);
+  const shops = [...new Set([...await tiktokShops(), ...Object.keys(rec)])].sort();
+  const inp = (s, f, v) => `<input type="number" step="0.01" min="0" data-shop="${esc(s)}" data-f="${f}" value="${v == null ? '' : v}" placeholder="没填" style="width:130px" oninput="hostSum()">`;
+  $('hostTable').querySelector('tbody').innerHTML = shops.map(s => { const v = rec[s] || {}; return `<tr><td><b>${esc(s)}</b></td><td>${inp(s, 'wage', v.wage)}</td><td>${inp(s, 'bonus', v.bonus)}</td><td class="num hsum"></td></tr>`; }).join('')
+    + (shops.length ? '<tr><td colspan="3"><b>合计</b></td><td class="num"><b id="hostTotal"></b></td></tr>' : '<tr><td colspan="4" class="muted">还没有店铺,先到"① 导入数据"导入 Income</td></tr>');
+  if (shops.length) hostSum();
+  const hostOf = await loadHostCosts(); const months = new Set();
+  files.forEach(f => { if (!f.settledMin) return; for (let k = f.settledMin.slice(0, 7); k <= f.settledMax.slice(0, 7); k = addDays(monthEnd(k), 1).slice(0, 7)) months.add(k); });
+  $('hostStatus').innerHTML = [...months].sort().reverse().slice(0, 6).map(k => { const n = hostOf(ALL, k).missing.length; return `${k} ${n ? `<span class="warn">还差 ${n} 个店</span>` : '<span class="ok">✔ 填齐了</span>'}`; }).join(' · ');
+}
+function hostSum() {
+  let t = 0; $('hostTable').querySelectorAll('tbody tr').forEach(tr => { const a = [...tr.querySelectorAll('input')]; if (!a.length) return; const v = a.reduce((s, x) => s + num(x.value), 0); t += v; tr.querySelector('.hsum').textContent = a.some(x => x.value !== '') ? peso(v) : '没填'; });
+  $('hostTotal').textContent = peso(t);
+}
+async function copyLastWage() {   // 只带入空着的格子, 不覆盖已填的; 点保存才生效
+  const m = $('hMonth').value; if (!m) return; const pm = addDays(m + '-01', -1).slice(0, 7); let n = 0;
+  (await getMetaPrefix('host|' + pm + '|')).forEach(r => { const el = [...$('hostTable').querySelectorAll('input[data-f="wage"]')].find(x => x.dataset.shop === r.k.slice(13)); if (el && el.value === '') { el.value = r.v.wage; n++; } });
+  if (n) hostSum(); $('hostMsg').innerHTML = `<div class="msg info">${n ? `已带入 ${pm} 的 ${n} 个店工资,填好奖励后点"保存"。` : `${pm} 没有可带入的工资。`}</div>`;
+}
+async function saveHost() {
+  const m = $('hMonth').value; if (!m) return; const g = {};
+  const els = [...$('hostTable').querySelectorAll('input')];
+  if (els.some(x => x.validity.badInput || num(x.value) < 0)) { $('hostMsg').innerHTML = '<div class="msg err">金额要填数字,不能是负数</div>'; return; }
+  els.forEach(x => { (g[x.dataset.shop] = g[x.dataset.shop] || {})[x.dataset.f] = x.value; });
+  const t = tx(['meta'], 'readwrite'), st = t.objectStore('meta'); let n = 0;
+  Object.entries(g).forEach(([s, v]) => { const k = 'host|' + m + '|' + s; if (v.wage === '' && v.bonus === '') st.delete(k); else { st.put({ k, v: { wage: num(v.wage), bonus: num(v.bonus) } }); n++; } });
+  await doneP(t); await renderHost();
+  $('hostMsg').innerHTML = `<div class="msg good">✅ 已保存 ${m}: ${n} 个店。去"③ 月总览"点"生成"看纯利润。</div>`;
+}
+function addFeePrefix(p = '', price = '') {
+  const d = document.createElement('div'); d.className = 'row fprow';
+  d.innerHTML = `<label>SKU 开头是</label><input class="fp" value="${esc(p)}" placeholder="多个用逗号隔开" style="width:200px" oninput="feePreview()"><label>每单 ₱</label><input class="fv" type="number" step="0.01" min="0" value="${esc(price)}" style="width:110px" oninput="feePreview()"><button class="btn small red" onclick="this.parentNode.remove();feePreview()">删除</button>`;
+  $('fPrefix').appendChild(d);
+}
+function readFee() {   // 读表单; 没填全返回错误文字
+  const nums = { base: $('fBase'), threshold: $('fThreshold'), extra: $('fExtra'), returnFee: $('fReturn') }, r = { prefixes: [] };
+  for (const [k, el] of Object.entries(nums)) { if (el.value === '' || num(el.value) < 0) return '默认每单、超过几件、每件加价、退货处理费都要填(没有就填 0)'; r[k] = num(el.value); }
+  for (const row of document.querySelectorAll('.fprow')) {
+    const ps = row.querySelector('.fp').value.split(/[,，\s]+/).filter(Boolean), v = row.querySelector('.fv').value;
+    if (!ps.length && v === '') continue;
+    if (!ps.length || v === '' || num(v) < 0) return '前缀价格没填全: 开头和价格都要填,不要的点删除';
+    for (const p of ps) { if (r.prefixes.some(x => x.p.toLowerCase() === p.toLowerCase())) return '前缀 ' + p + ' 填了两次'; r.prefixes.push({ p, price: num(v) }); }
+  }
+  return r;
+}
+function feePreview() {
+  const r = readFee(); if (typeof r === 'string') { $('fPreview').textContent = ''; return; }
+  const q = r.threshold + 2, one = sku => `1 件 ${peso(feeByRule(r, [{ sku, qty: 1 }]))}、${q} 件 ${peso(feeByRule(r, [{ sku, qty: q }]))}`;
+  $('fPreview').innerHTML = '试算(看看对不对): ' + [...r.prefixes.map(x => esc(x.p) + ' 开头 ' + one(x.p)), '其他 ' + one('\u0000')].join(' · ');
+}
+function fillFee(r) {
+  $('fBase').value = r ? r.base : ''; $('fThreshold').value = r ? r.threshold : ''; $('fExtra').value = r ? r.extra : ''; $('fReturn').value = r ? r.returnFee : '';
+  $('fPrefix').innerHTML = ''; const by = {}; (r ? r.prefixes : []).forEach(x => (by[x.price] = by[x.price] || []).push(x.p));
+  Object.entries(by).forEach(([v, ps]) => addFeePrefix(ps.join(', '), v)); if (!Object.keys(by).length) addFeePrefix();
+  feePreview();
+}
+const FEE_START = '1900-01-01';
+function renderFee(edit) {
+  const r = edit || feeRules[feeRules.length - 1]; fillFee(r);
+  $('fFromBox').style.display = feeRules.length ? '' : 'none';
+  $('fFrom').value = edit ? edit.from : today();
+  $('feeTable').querySelector('tbody').innerHTML = feeRules.slice().reverse().map(x => `<tr><td>${x.from === FEE_START ? '最早' : x.from} 起</td><td>默认 ${peso(x.base)}${x.prefixes.map(y => ' · ' + esc(y.p) + ' ' + peso(y.price)).join('')} · 超过 ${x.threshold} 件每件加 ${peso(x.extra)} · 退货 ${peso(x.returnFee)}</td><td><button class="btn small gray" onclick="renderFee(feeRules.find(f=>f.from==='${x.from}'))">改这条</button> ${x.from === FEE_START ? '' : `<button class="btn small red" onclick="delFee('${x.from}')">删除</button>`}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">还没填</td></tr>';
+}
+async function saveFee() {
+  const r = readFee(); const err = t => $('feeMsg').innerHTML = `<div class="msg err">${esc(t)}</div>`;
+  if (typeof r === 'string') return err(r);
+  const from = feeRules.length ? $('fFrom').value : FEE_START; if (!from) return err('请选生效日期');
+  if (feeRules.some(f => f.from === from) && !confirm(`${from === FEE_START ? '最早的费率' : from + ' 起的费率'}已经有一条,确定改掉它?`)) return;
+  await setMeta('fee|' + from, { ...r, setAt: new Date().toISOString() }); await loadFees(); renderFee();
+  $('feeMsg').innerHTML = `<div class="msg good">✅ 费率已保存。以前的月份要去"③ 月总览"点一次"重算近6个月快照"。</div>`;
+}
+async function delFee(from) {
+  if (!confirm(`删除 ${from} 起的费率?之后发货的订单会改用更早的那条。`)) return;
+  const t = tx(['meta'], 'readwrite'); t.objectStore('meta').delete('fee|' + from); await doneP(t); await loadFees(); renderFee();
+}
+
+// =====================================================================
 // 数据管理: 备份 / 恢复 / 清理 / 快照
 // =====================================================================
 const STORES = ['mabang', 'income', 'incomeFiles', 'costs', 'withdrawals', 'snapshots', 'meta'];
@@ -1141,7 +1310,7 @@ async function restoreAll(file) {
     await doneP(t);
   }
   if (mode === 'merge') await dedupeAfterMerge();
-  incomeIdCache = null; await loadCosts(); await refreshSelectors(); renderIncomeFiles(); renderCost(); renderWithdraw();
+  incomeIdCache = null; await loadCosts(); await loadFees(); await refreshSelectors(); renderIncomeFiles(); renderCost(); renderWithdraw();
   $('backupMsg').innerHTML = `<div class="msg good">✅ 已${mode === 'replace' ? '覆盖' : '合并'}恢复(备份时间 ${esc(data.exportedAt)})</div>`;
 }
 async function dedupeAfterMerge() {   // 合并恢复后, 自增ID的表去重
@@ -1158,7 +1327,7 @@ async function renderStorage() {
   let est = ''; if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); est = ` · 浏览器已用 ${(e.usage / 1048576).toFixed(1)}MB`; }
   $('storageInfo').innerHTML = `明细: 马帮 ${c.mabang} 行 · Income ${c.income} 行(结算日 ${d[0] || '-'} ~ ${d[d.length - 1] || '-'}) · 汇总快照 ${c.snapshots} 份${est}`;
   const snaps = (await getAll('snapshots')).sort((a, b) => (b.type + b.period).localeCompare(a.type + a.period));
-  $('snapTable').querySelector('tbody').innerHTML = snaps.map(s => `<tr><td>${s.type === 'week' ? '周' : '月'}</td><td>${s.period}</td><td>${esc(shortShop(s.shop))}</td><td class="num">${s.orders}</td><td class="num">${peso(s.cash, 0)}</td><td class="num ${cls(s.net)}">${peso(s.net, 0)}</td><td class="hint">${(s.leaks || []).slice(0, 3).map(l => esc(l.title) + ' ' + peso(l.impact, 0)).join('<br>')}</td><td class="hint">${s.savedAt.slice(0, 16).replace('T', ' ')}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">还没有快照</td></tr>';
+  $('snapTable').querySelector('tbody').innerHTML = snaps.map(s => `<tr><td>${s.type === 'week' ? '周' : '月'}</td><td>${s.period}</td><td>${esc(shortShop(s.shop))}</td><td class="num">${s.orders}</td><td class="num">${peso(s.cash, 0)}</td><td class="num ${cls(s.net)}">${peso(s.net, 0)}${s.fee == null ? ' <span class="hint">(没扣代发费)</span>' : ''}</td><td class="hint">${(s.leaks || []).slice(0, 3).map(l => esc(l.title) + ' ' + peso(l.impact, 0)).join('<br>')}</td><td class="hint">${s.savedAt.slice(0, 16).replace('T', ' ')}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">还没有快照</td></tr>';
 }
 async function purgeOld() {
   const cutoff = addDays(today(), -183); const mbCutoff = addDays(cutoff, -60);
@@ -1240,6 +1409,7 @@ document.querySelectorAll('#nav button').forEach(b => b.onclick = () => {
   if (b.dataset.p === 'data') renderStorage();
   if (b.dataset.p === 'withdraw') renderWithdraw();
   if (b.dataset.p === 'cost') renderCost();
+  if (b.dataset.p === 'host') { renderHost(); renderFee(); }
 });
 const drop = $('drop');
 drop.onclick = () => $('fileInput').click();
@@ -1255,7 +1425,7 @@ $('qInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shift
   try {
     $('appVer').textContent = '版本 ' + APP_VERSION;
     if (typeof XLSX === 'undefined') { logImport('❌ Excel 读取组件没加载成功: 请确认 xlsx.full.min.js 和本文件放在同一个文件夹', 'err'); }
-    await openDB(); await loadCosts(); await refreshSelectors(); renderIncomeFiles(); renderCost();
+    await openDB(); await loadCosts(); await loadFees(); await refreshSelectors(); renderIncomeFiles(); renderCost();
     // 空数据库(比如第一次用网页版): 提示从旧的本地文件迁移数据
     const used = (await reqP(tx(['incomeFiles']).objectStore('incomeFiles').count())) + (await reqP(tx(['mabang']).objectStore('mabang').count())) + Object.keys(costIndex).length;
     if (!used) logImport('👋 这里还没有数据。如果你之前在电脑本地文件里用过本工具: 先在旧页面"⑦ 数据管理"点"导出完整备份",再到这里"⑦ 数据管理"选"从备份恢复"。新用户直接在下面导入文件即可。', 'info');
