@@ -108,7 +108,8 @@
   <div class="card">
     <h2>导入文件</h2>
     <p class="hint">把 <b>马帮订单</b>、<b>TikTok Income 结算单</b>、<b>SKU成本表</b> 一起拖进来(可以一次拖多个)。工具自动认文件类型、中英文表头、店铺。<br>
-      马帮导出只勾 7 项: 订单编号、店铺名、订单状态、发货时间、退货单(状态)、库存SKU、数量。<br>
+      马帮导出勾 6 项: 订单编号、店铺名、订单状态、发货时间、库存SKU、数量(导出页有"退货单"就一起勾,没有不影响导入)。<br>
+      Income 请用 TikTok 下载的<b>完整原文件</b>,不要删行:广告费在文件里只有一行,删掉利润就会偏高。两边单数不一样没关系,会自动按订单号对。<br>
       建议顺序: 先导马帮订单(Income 要靠它认店铺)。马帮按发货时间导出,时间范围最好比 Income 往前多覆盖 1 个月。</p>
     <div class="drop" id="drop">📂 点这里选文件,或把文件拖到这里<input type="file" id="fileInput" multiple accept=".xlsx,.xls,.csv" style="display:none"></div>
     <div id="importLog"></div>
@@ -317,7 +318,7 @@ function shortShop(s) { return s === ALL ? '全部TikTok店铺' : s; }
 // =====================================================================
 // 数据库 (IndexedDB) — 独立库名, 不碰旧工具的数据
 // =====================================================================
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const DB_NAME = 'TikTokOpsReview';
 // 数据结构定义 —— 规则: 只加不删、不改名。新版本只在这里追加表/索引, 并把 DB_VER 加 1。
 const DB_VER = 1;
@@ -490,12 +491,17 @@ async function importMabang(it) {
     shops[shop] = (shops[shop] || 0) + 1; statuses[status || '(空)'] = (statuses[status || '(空)'] || 0) + 1;
   });
   const recs = [...map.values()];
+  if (c.ret < 0) {   // 这份文件没有"退货单"列: 保留以前导过的退货信息, 不清空
+    const old = {}; (await getByIndexKeys('mabang', 'orderId', recs.map(r => r.orderId))).forEach(o => { if (o.retNo) old[o.key] = o; });
+    recs.forEach(r => { const o = old[r.key]; if (o) { r.retNo = o.retNo; r.retStatus = o.retStatus; } });
+  }
   await putMany('mabang', recs);
   const shopList = await getMeta('shops', []); Object.keys(shops).forEach(s => { if (s && !shopList.includes(s)) shopList.push(s); }); await setMeta('shops', shopList);
   const dates = recs.map(r => r.shipDate).filter(Boolean).sort();
   logImport(`✅ <b>马帮订单</b> ${esc(it.f.name)}: ${recs.length} 行(${new Set(recs.map(r => r.orderId)).size} 个订单),发货日期 ${dates[0] || '-'} ~ ${dates[dates.length - 1] || '-'}<br>
     店铺: ${Object.entries(shops).map(([s, n]) => esc(s) + ' ' + n).join(' · ')}<br>订单状态: ${Object.entries(statuses).map(([s, n]) => esc(s) + ' ' + n).join(' · ')}
-    ${missing.length ? '<br><span class="warn">⚠️ 没找到列: ' + missing.join('、') + '</span>' : ''}
+    ${missing.some(x => x !== '退货单') ? '<br><span class="warn">⚠️ 没找到列: ' + missing.filter(x => x !== '退货单').join('、') + '</span>' : ''}
+    ${c.ret < 0 ? '<br><span class="hint">这份没有"退货单"列: 全额退款的单先按"货没回来"算(利润只会偏低);以前导过的退货信息保留。</span>' : ''}
     ${numericId ? '<br><span class="bad">⚠️ 有 ' + numericId + ' 个订单编号是数字格式,长号码可能被Excel截断,请检查</span>' : ''}
     ${noShip ? '<br><span class="warn">⚠️ ' + noShip + ' 行没有发货时间</span>' : ''}`, 'good');
 }
@@ -555,6 +561,7 @@ async function importIncome(it) {
   const detailTotal = recs.reduce((s, r) => s + r.settlement, 0);
   const check = rep && rep.total != null ? (Math.abs(rep.total - detailTotal) < 0.01 ? 'ok' : 'bad') : 'none';
   const settledDates = recs.map(r => r.settled).filter(Boolean).sort();
+  if (check === 'bad' && !await askBadIncome(it.f.name, rep.total, detailTotal)) { logImport(`⏸️ ${esc(it.f.name)}: 和报告页对不上,没有导入。请从 TikTok 重新下载完整的文件再导。`, 'warnbg'); return; }
 
   // 匹配统计(同一个文件内)
   const matched = orderIds.filter(id => shopOf[id]).length;
@@ -569,6 +576,10 @@ async function importIncome(it) {
   const same = (await getAll('incomeFiles')).find(f => f.shop === shop && f.settledMin === fileRec.settledMin && f.settledMax === fileRec.settledMax && Math.abs(f.detailTotal - detailTotal) < 0.01);
   if (same) fileRec.id = same.id;   // 同一份数据重复导入(包括中英文各导一次): 覆盖记录, 不重复
   await putMany('incomeFiles', [fileRec]);
+  if (check === 'ok') {   // 完整文件导进来后, 去掉同店、同一时间范围内"对不上"的旧文件记录(订单明细已被完整文件覆盖)
+    const stale = (await getAll('incomeFiles')).filter(f => f.shop === shop && f.check === 'bad' && f.settledMin >= fileRec.settledMin && f.settledMax <= fileRec.settledMax);
+    if (stale.length) { const t = tx(['incomeFiles'], 'readwrite'); stale.forEach(f => t.objectStore('incomeFiles').delete(f.id)); await doneP(t); }
+  }
   incomeIdCache = null;
   logImport(`✅ <b>TikTok Income</b> ${esc(it.f.name)} → 店铺 <b>${esc(shop)}</b>${ranked.length ? '(按订单号自动识别)' : '(手动选择)'}<br>
     共 ${recs.length} 行,订单 ${orderIds.length} 个: <span class="ok">匹配马帮 ${matched}</span> · <span class="${orderIds.length - matched ? 'warn' : ''}">没匹配 ${orderIds.length - matched}</span>
@@ -576,6 +587,17 @@ async function importIncome(it) {
     结算期间 ${settledDates[0] || '-'} ~ ${settledDates[settledDates.length - 1] || '-'} · 明细合计 ${peso(detailTotal)}
     ${check === 'ok' ? ' · <span class="ok">✔ 和报告页一致</span>' : check === 'bad' ? ' · <span class="bad">✘ 报告页是 ' + peso(rep.total) + ',对不上!</span>' : ' · <span class="muted">(没有报告页,无法核对)</span>'}<br>
     <span class="hint">没匹配的订单在"④ 匹配不上的订单"里查看和复制。</span>`, check === 'bad' ? 'err' : 'good');
+}
+function askBadIncome(fileName, total, detail) {   // 明细和报告页对不上: 先拦住, 默认不导入
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'msg err';
+    d.innerHTML = `⚠️ <b>${esc(fileName)} 的明细和报告页对不上,先没导入。</b><br>报告页结算总额 ${peso(total)},明细加起来 ${peso(detail)},差 <b>${peso(Math.abs(total - detail))}</b>。<br>
+      多半是文件被删过行或截短了。缺的如果是广告费那行,每单利润都会偏高。建议从 TikTok 重新下载原文件再导。<br>
+      <button class="btn small">先不导入(推荐)</button> <button class="btn small gray">我知道数据不全,仍然导入</button>`;
+    $('importLog').prepend(d);
+    const [no, yes] = d.querySelectorAll('button');
+    no.onclick = () => { d.remove(); res(false); }; yes.onclick = () => { d.remove(); res(true); };
+  });
 }
 function askShop(fileName, shops) {
   return new Promise(res => {
