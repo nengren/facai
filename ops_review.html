@@ -100,6 +100,7 @@
   <button data-p="withdraw">⑥ 提款记录</button>
   <button data-p="data">⑦ 数据管理</button>
   <button data-p="host">⑧ 主播工资·代发费</button>
+  <button data-p="unit">⑨ 单件利润</button>
 </nav>
 <main>
 
@@ -274,6 +275,22 @@
   </div>
 </section>
 
+<!-- ⑨ 单件利润 -->
+<section class="page" id="p-unit">
+  <div class="card">
+    <h2>单件利润 · 最少卖几件才赚钱</h2>
+    <p class="hint">只用"一单只买一个 SKU、没退款"的订单算,售价才准。已扣平台费、佣金、运费、货品成本、代发费、广告和税;<b>没扣主播工资和退款损失</b>。</p>
+    <div class="row">
+      <label>店铺</label><select id="nShop"></select>
+      <label>结算期间</label><input type="date" id="nStart"> 至 <input type="date" id="nEnd">
+      <label>至少</label><input type="number" id="nMin" value="5" min="1" style="width:70px"> 单才列出
+      <label>排序</label><select id="nSort"><option value="loss">亏得最多的在前</option><option value="orders">单数最多的在前</option><option value="gain">赚得最多的在前</option></select>
+      <button class="btn" onclick="renderUnit()">生成</button>
+    </div>
+  </div>
+  <div id="unitOut"></div>
+</section>
+
 </main>
 
 <script>
@@ -318,7 +335,7 @@ function shortShop(s) { return s === ALL ? '全部TikTok店铺' : s; }
 // =====================================================================
 // 数据库 (IndexedDB) — 独立库名, 不碰旧工具的数据
 // =====================================================================
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 const DB_NAME = 'TikTokOpsReview';
 // 数据结构定义 —— 规则: 只加不删、不改名。新版本只在这里追加表/索引, 并把 DB_VER 加 1。
 const DB_VER = 1;
@@ -1225,6 +1242,77 @@ async function exportWithdraw() {
 }
 
 // =====================================================================
+// 页面: 单件利润(店铺 × SKU)
+// =====================================================================
+const TIERS = [[1, 1, '1 件'], [2, 2, '2 件'], [3, 3, '3 件'], [4, 5, '4-5 件'], [6, 9, '6-9 件'], [10, Infinity, '10 件以上']];
+function fitTake(list) {   // TikTok 扣掉的钱 ≈ 每单固定 a + 成交额 × b (最小二乘); 单数太少或算出来不合理就只用比例
+  const n = list.length, X = list.reduce((s, o) => s + o.sub, 0), Y = list.reduce((s, o) => s + o.take, 0);
+  if (n >= 30) {
+    const mx = X / n, my = Y / n; let sxy = 0, sxx = 0; list.forEach(o => { sxy += (o.sub - mx) * (o.take - my); sxx += (o.sub - mx) ** 2; });
+    if (sxx > 0) { const b = sxy / sxx, a = my - b * mx; if (b > 0 && b < 0.9 && a >= 0) return { a, b }; }
+  }
+  return { a: 0, b: X ? Y / X : 0 };
+}
+async function computeUnit(shop, start, end) {
+  const U = { rows: [], orders: [], counted: 0, multi: 0, refunded: 0, noCost: 0, noAd: [], tiers: [] };
+  const rule = feeRuleAt(end);
+  for (const s of shop === ALL ? await tiktokShops() : [shop]) {   // 逐店算: 广告费、平台费率每个店不一样
+    const R = await computePeriod(s, start, end); const good = [], ref = {};
+    if (R.saleOrders && Math.abs(R.adPerOrder) < 0.005) U.noAd.push(s);
+    R.orders.filter(o => o.costCounted).forEach(o => {
+      U.counted++; if (o.lines.length !== 1) { U.multi++; return; }
+      const l = o.lines[0], r = ref[l.sku] = ref[l.sku] || { n: 0, back: 0 }; r.n++;
+      if (o.refund < 0) { r.back++; U.refunded++; return; }
+      if (costAt(l.sku, l.shipDate) == null) { U.noCost++; return; }
+      good.push({ sku: l.sku, qty: l.qty, sub: o.sub, net: o.net, take: o.sub - o.settle - (o.alloc - R.adPerOrder) });   // take 含按成交额分摊的税
+    });
+    if (!good.length) continue;
+    U.orders.push(...good); const f = fitTake(good), ad = -R.adPerOrder, by = {}; good.forEach(o => (by[o.sku] = by[o.sku] || []).push(o));
+    Object.entries(by).forEach(([sku, a]) => {
+      const n = a.length, sum = k => a.reduce((t, o) => t + o[k], 0), qty = sum('qty'), price = sum('sub') / qty, cost = costAt(sku, end);
+      const off = a.reduce((t, o) => t + o.take - f.a - f.b * o.sub, 0) / (n + 5);   // 这个 SKU 比全店平均多扣/少扣多少(如体积大运费高); 单数越少修正越轻
+      const fixed = q => f.a + off + ad + (rule ? feeByRule(rule, [{ sku, qty: q }]) : 0);   // 每单都要付的钱
+      const gain = q => q * (price * (1 - f.b) - cost) - fixed(q), even = q => (fixed(q) + q * cost) / (q * (1 - f.b));
+      let minQ = null; for (let q = 1; q <= 200; q++) if (gain(q) >= 0) { minQ = q; break; }
+      const avgQ = Math.max(1, Math.round(qty / n)), prices = a.map(o => o.sub / o.qty);
+      U.rows.push({ shop: s, sku, n, qty, price, lo: Math.min(...prices), hi: Math.max(...prices), cost, avgQ, net: sum('net'), minQ, even1: even(1), evenAvg: even(avgQ), below: minQ ? a.filter(o => o.qty < minQ).length : n, refRate: ref[sku].back / ref[sku].n, tiers: tierStat(a) });
+    });
+  }
+  U.tiers = tierStat(U.orders); return U;
+}
+function tierStat(a) { return TIERS.map(([lo, hi]) => { const x = a.filter(o => o.qty >= lo && o.qty <= hi); return { n: x.length, loss: x.filter(o => o.net < 0).length, net: x.reduce((s, o) => s + o.net, 0) }; }); }
+async function initUnit() {   // 默认看 Income 最新的 28 天
+  if ($('nEnd').value) return; const last = (await getAll('incomeFiles')).map(f => f.settledMax).filter(Boolean).sort().pop(); if (!last) return;
+  $('nEnd').value = last; $('nStart').value = addDays(last, -27);
+}
+async function renderUnit() {
+  const shop = $('nShop').value, a = $('nStart').value, b = $('nEnd').value, min = Math.max(1, num($('nMin').value)); const out = $('unitOut');
+  if (!shop || !a || !b || a > b) { out.innerHTML = '<div class="card hint">请先导入 Income,并选好期间</div>'; return; }
+  out.innerHTML = '<div class="card hint">计算中…</div>';
+  const U = await computeUnit(shop, a, b); if (!U.orders.length) { out.innerHTML = '<div class="card hint">这段时间没有能用的订单</div>'; return; }
+  const warn = [];
+  if (!feeRules.length) warn.push('还没填代发费率,利润<b>偏高</b>。去"⑧ 主播工资·代发费"填一次。');
+  if (U.noAd.length) warn.push(`${U.noAd.map(esc).join('、')} 这段时间没有广告费记录。如果有投广告,利润<b>偏高</b>:可能 Income 不完整,或期间太短没包含广告扣款日。`);
+  if (U.noCost) warn.push(`${U.noCost} 单缺 SKU 成本,没算进来。`);
+  const T = U.tiers.map((t, i) => ({ ...t, name: TIERS[i][2] })).filter(t => t.n), lossT = T.filter(t => t.net < 0);
+  const head = lossT.length ? `👉 <b>${lossT.map(t => t.name).join('、')}</b>的单合计亏 <b class="neg">${peso(-lossT.reduce((s, t) => s + t.net, 0), 0)}</b>,占单数 ${pct(lossT.reduce((s, t) => s + t.n, 0), U.orders.length)}。可以设起购量、做"满几件"优惠,或给小单加价;哪些 SKU 要改,看下面的"最少几件才赚"。` : '👉 每一档合计都是赚的 👍';
+  const list = U.rows.filter(r => r.n >= min), hide = U.rows.length - list.length, by = $('nSort').value;
+  list.sort((x, y) => by === 'orders' ? y.n - x.n : by === 'gain' ? y.net - x.net : x.net - y.net);
+  const multiShop = new Set(U.rows.map(r => r.shop)).size > 1;
+  const tc = t => t.n ? `<td class="num ${cls(t.net)}" title="${t.n} 单,其中 ${t.loss} 单亏钱">${peso(t.net / t.n, 0)}<div class="hint">${t.n} 单</div></td>` : '<td class="num muted">-</td>';
+  out.innerHTML = `<div class="card"><h2>${esc(shortShop(shop))} · ${a} ~ ${b}</h2>
+      ${warn.length ? `<div class="msg warnbg">${warn.map(w => '⚠️ ' + w).join('<br>')}</div>` : ''}
+      <p>${head}</p>
+      <table><tr><th>每单买几件</th><th class="num">单数</th><th class="num">亏钱的单</th><th class="num">平均每单赚</th><th class="num">合计</th></tr>${T.map(t => `<tr><td>${t.name}</td><td class="num">${t.n}</td><td class="num">${t.loss}(${pct(t.loss, t.n)})</td><td class="num ${cls(t.net)}">${peso(t.net / t.n)}</td><td class="num ${cls(t.net)}">${peso(t.net, 0)}</td></tr>`).join('')}</table>
+      <p class="hint">用了 ${U.orders.length} 单 / 有成本的 ${U.counted} 单。没用的: 一单多个 SKU ${U.multi} 单、有退款 ${U.refunded} 单${U.noCost ? `、缺成本 ${U.noCost} 单` : ''}。</p></div>
+    <div class="card"><h2>每个 SKU</h2>
+      <p class="hint"><b>最少几件才赚</b> = 按现在的平均售价、成本和费率,一单至少卖几件才不亏。<b>保本价</b> = 每件卖到这个价刚好不赚不亏(折后价,不含平台补贴)。这三列是估算;右边各档是实际订单的平均每单利润。少于 10 单的只供参考。</p>
+      ${list.length ? `<div class="tbl"><table id="unitTable"><thead><tr>${multiShop ? '<th>店铺</th>' : ''}<th>SKU</th><th class="num">单数</th><th class="num">平均售价</th><th class="num">成本</th><th class="num">最少几件才赚</th><th class="num">保本价<br>(一单1件)</th><th class="num">保本价<br>(平均件数)</th><th class="num">每件赚</th><th class="num">合计</th><th class="num">退款单</th>${TIERS.map(t => `<th class="num">${t[2]}</th>`).join('')}</tr></thead><tbody>
+      ${list.map(r => `<tr>${multiShop ? `<td>${esc(r.shop)}</td>` : ''}<td><b>${esc(r.sku)}</b></td><td class="num">${r.n}</td><td class="num">${peso(r.price, 1)}${r.hi - r.lo > 1 ? `<div class="hint">${r.lo.toFixed(0)}~${r.hi.toFixed(0)}</div>` : ''}</td><td class="num">${peso(r.cost, 1)}</td><td class="num"><b class="${!r.minQ || r.minQ > r.avgQ ? 'neg' : ''}">${r.minQ ? r.minQ + ' 件' : '怎么卖都亏'}</b><div class="hint">${r.below} 单没到</div></td><td class="num">${peso(r.even1, 1)}</td><td class="num">${peso(r.evenAvg, 1)}<div class="hint">按 ${r.avgQ} 件</div></td><td class="num ${cls(r.net)}">${peso(r.net / r.qty, 1)}</td><td class="num ${cls(r.net)}"><b>${peso(r.net, 0)}</b></td><td class="num">${pct(r.refRate, 1)}</td>${r.tiers.map(tc).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="hint">没有达到单数要求的 SKU,把"至少几单"调小试试。</div>'}
+      ${hide ? `<p class="hint">还有 ${hide} 个 SKU 不到 ${min} 单,没列出。</p>` : ''}</div>`;
+}
+
+// =====================================================================
 // 页面: 主播工资 · 代发费率
 // =====================================================================
 async function renderHost() {
@@ -1376,7 +1464,7 @@ async function refreshSelectors() {
   const months = [...new Set(settledDays.map(d => d.slice(0, 7)))].sort().reverse();
   const fill = (id, opts, keep = true) => { const el = $(id); const cur = el.value; el.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''); if (keep && [...el.options].some(o => o.value === cur)) el.value = cur; };
   const shopOpts = [[ALL, '全部TikTok店铺'], ...shops.map(s => [s, s])];
-  ['wShop', 'mShop', 'uShop'].forEach(id => fill(id, shopOpts));
+  ['wShop', 'mShop', 'uShop', 'nShop'].forEach(id => fill(id, shopOpts));
   fill('wWeek', weeks.map(w => [w, w + ' ~ ' + addDays(w, 6)]));
   fill('mMonth', months.map(m => [m, m]));
   fill('wdShop', [...shops, ...allShops.filter(s => !shops.includes(s))].map(s => [s, s]));   // 有Income的店排前面
@@ -1432,6 +1520,7 @@ document.querySelectorAll('#nav button').forEach(b => b.onclick = () => {
   if (b.dataset.p === 'withdraw') renderWithdraw();
   if (b.dataset.p === 'cost') renderCost();
   if (b.dataset.p === 'host') { renderHost(); renderFee(); }
+  if (b.dataset.p === 'unit') initUnit();
 });
 const drop = $('drop');
 drop.onclick = () => $('fileInput').click();
